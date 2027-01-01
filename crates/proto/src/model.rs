@@ -28,6 +28,16 @@ pub enum ActionIcon {
     Debug,
 }
 
+/// A picture that a newer peer knows and this one does not says nothing.
+fn known_icon<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<ActionIcon>, D::Error> {
+    let name = Option::<String>::deserialize(from)?;
+    let named = |name: String| {
+        let name = serde::de::value::StringDeserializer::<D::Error>::new(name);
+        ActionIcon::deserialize(name).ok()
+    };
+    Ok(name.and_then(named))
+}
+
 impl ActionIcon {
     pub const ALL: [Self; 6] = [
         Self::Play,
@@ -37,10 +47,6 @@ impl ActionIcon {
         Self::Build,
         Self::Debug,
     ];
-
-    pub fn is_play(&self) -> bool {
-        *self == Self::Play
-    }
 }
 
 /// A command the user runs in a project terminal.
@@ -51,9 +57,16 @@ pub struct ProjectAction {
     /// Also run it when a worktree is created for this project.
     #[serde(default)]
     pub on_worktree: bool,
-    #[serde(default, skip_serializing_if = "ActionIcon::is_play")]
-    pub icon: ActionIcon,
-    /// Keys that run it while its project is open, written as in `mod+shift+t`.
+    /// `None` is the usual picture. From a client it also means that it does not know
+    /// pictures: what is stored stays.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_icon"
+    )]
+    pub icon: Option<ActionIcon>,
+    /// Keys that run it while its project is open, written as in `mod+shift+t`. From a
+    /// client, `None` leaves the stored ones and an empty text removes them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<String>,
 }

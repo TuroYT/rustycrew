@@ -32,7 +32,7 @@ impl Draft {
             name: RwSignal::new(action.name),
             command: RwSignal::new(action.command),
             on_worktree: RwSignal::new(action.on_worktree),
-            icon: RwSignal::new(action.icon),
+            icon: RwSignal::new(action.icon.unwrap_or_default()),
             shortcut: RwSignal::new(action.shortcut.unwrap_or_default()),
         }
     }
@@ -42,8 +42,9 @@ impl Draft {
             name: self.name.get_untracked(),
             command: self.command.get_untracked(),
             on_worktree: self.on_worktree.get_untracked(),
-            icon: self.icon.get_untracked(),
-            shortcut: Some(self.shortcut.get_untracked()).filter(|keys| !keys.is_empty()),
+            icon: Some(self.icon.get_untracked()),
+            // Empty removes them.
+            shortcut: Some(self.shortcut.get_untracked()),
         }
     }
 }
@@ -62,7 +63,7 @@ fn tidy(actions: impl IntoIterator<Item = ProjectAction>) -> Result<Vec<ProjectA
                 ));
             }
             (unnamed, false) => {
-                if let Some(keys) = &action.shortcut {
+                if let Some(keys) = action.shortcut.as_deref().filter(|keys| !keys.is_empty()) {
                     action_chord(keys)?;
                 }
                 tidied.push(ProjectAction {
@@ -85,7 +86,7 @@ fn Looks(draft: Draft) -> impl IntoView {
     let mac = app.commands.is_mac();
     let icons = ActionIcon::ALL.iter().enumerate().map(|(at, icon)| {
         let mut option = SelectOption::new(at.to_string(), actions::icon_name(*icon));
-        option.icon = Some(actions::icon(*icon));
+        option.icon = Some(actions::icon(Some(*icon)));
         option
     });
     let icons: Vec<SelectOption> = icons.collect();
