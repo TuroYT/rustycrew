@@ -290,7 +290,8 @@ A thread moves by itself between the parts of the sidebar:
 
 - **Pinned** threads stay on top.
 - **Working** groups those whose agent is busy.
-- **Snoozed** threads come back at the time you chose, or earlier if they need you.
+- **Snoozed** threads come back at the time you chose, or earlier if they need you. The choices of
+  the snooze menu are yours to set, in **Settings > Threads > Snooze options**.
 - **Settled** threads are the ones you are done with. A thread settles after 7 days without
   activity, when its pull request is merged or closed, or when you press **Settle**. Your next
   message brings it back.

@@ -249,7 +249,10 @@ fn menu(app: App, project: &Project) -> Vec<MenuEntry> {
     for action in &project.actions {
         let (id, command) = (id.clone(), action.command.clone());
         let run = move || app.open_terminal(&id, Some(command.clone()));
-        entries.push(MenuEntry::item(tf!("Run {}", "Lancer {}", action.name), run).into());
+        let item = MenuEntry::item(tf!("Run {}", "Lancer {}", action.name), run)
+            .icon(crate::actions::icon(action.icon))
+            .shortcut(crate::actions::keys_label(action, app.commands.is_mac()));
+        entries.push(item.into());
     }
     entries.push(MenuEntry::Separator);
     entries.push(copy_path.into());

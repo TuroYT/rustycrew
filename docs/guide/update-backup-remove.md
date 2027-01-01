@@ -36,8 +36,9 @@ A newer version may change the database at its first start. An older program ref
 afterwards: "the database was written by a newer RustyCrew". Make a backup before you update if
 you may want to go back.
 
-After a restart, a turn that was running is marked as interrupted and its queue is paused.
-Nothing starts again until you say so.
+After a restart, a turn that was running is marked as interrupted. RustyCrew then goes on with
+those threads by itself, one after the other, unless you turned off **Resume after a restart** in
+**Settings > Threads**. [After a restart](threads.md#after-a-restart) says which ones wait for you.
 
 ## Back up
 

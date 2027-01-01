@@ -602,20 +602,24 @@ fn other_commands(commands: &Commands, actions: &[Item]) -> Vec<Item> {
         .collect()
 }
 
-fn scripts(projects: &[Project]) -> impl Iterator<Item = Item> {
+fn scripts(projects: &[Project], mac: bool) -> impl Iterator<Item = Item> {
     let each = projects
         .iter()
         .flat_map(|project| project.actions.iter().map(move |a| (project, a)));
-    each.map(|(project, action)| {
+    each.map(move |(project, action)| {
         let run = Run::Script(project.id.clone(), action.command.clone());
         let key = format!("script:{}:{}", project.id, action.name);
         let item = Item::new(
             key,
-            Icon::Play,
+            crate::actions::icon(action.icon),
             tf!("Run {}", "Lancer {}", action.name),
             run,
         );
-        let mut item = item.detail(project.name.clone()).words("script");
+        let detail = match crate::actions::keys_label(action, mac) {
+            Some(keys) => format!("{} · {keys}", project.name),
+            None => project.name.clone(),
+        };
+        let mut item = item.detail(detail).words("script");
         item.keywords
             .extend([project.name.clone(), action.command.clone()]);
         item
@@ -712,7 +716,7 @@ impl Sources {
             let mut more = other_commands(&app.commands, &actions);
             let (mut new_threads, mut opened) = (Vec::new(), Vec::new());
             if full_access {
-                more.extend(scripts(&projects));
+                more.extend(scripts(&projects, app.commands.is_mac()));
                 new_threads = new_in(&projects, project.as_ref());
             }
             for project in &projects {
@@ -1004,6 +1008,7 @@ mod tests {
             name: "Test".into(),
             command: "cargo test".into(),
             on_worktree: false,
+            ..ProjectAction::default()
         });
         let prefs = PrefsData::default();
         let threads = [
@@ -1025,7 +1030,7 @@ mod tests {
                 Item::new("b", Icon::Palette, "Change theme", Run::Page(Page::Themes))
                     .words("colors"),
             ],
-            more: scripts(std::slice::from_ref(&shop)).collect(),
+            more: scripts(std::slice::from_ref(&shop), false).collect(),
             threads: threads.collect(),
             elsewhere: elsewhere(
                 &Threads {

@@ -2,7 +2,7 @@
 
 use crate::keys::{Chord, Stroke};
 use rustycrew_proto::shortcuts::{Context, When};
-pub use rustycrew_proto::shortcuts::{changes, defaults, spec};
+pub use rustycrew_proto::shortcuts::{changes, defaults, overlap, spec};
 use rustycrew_proto::{Keybinding, Settings, keys};
 
 /// A shortcut in force. The last one that applies wins.
@@ -70,7 +70,18 @@ pub fn is_reserved(chord: &Chord, mac: bool) -> bool {
 /// The shortcut to show for a command: the user's newest one, else the first default, and
 /// never one that the browser would take.
 pub fn shown<'a>(rules: &'a [Rule], id: &str, mac: bool, desktop: bool) -> Option<&'a Chord> {
-    let usable = |rule: &&Rule| rule.command == id && (desktop || !is_reserved(&rule.chord, mac));
+    // A rule for the other system, such as the Mac's own, is not one to show.
+    let system = When::Name("isMac".into());
+    let system = if mac {
+        system
+    } else {
+        When::Not(Box::new(system))
+    };
+    let usable = |rule: &&Rule| {
+        rule.command == id
+            && (desktop || !is_reserved(&rule.chord, mac))
+            && overlap(&rule.when, &system)
+    };
     let own = rules.iter().rev().filter(|rule| rule.own).find(usable);
     own.or_else(|| rules.iter().find(usable))
         .map(|rule| &rule.chord)
@@ -112,6 +123,16 @@ mod tests {
         Settings {
             keybinding_rules: rules.map(|(id, k, when)| binding(id, k, when)).collect(),
             ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn each_system_shows_its_own_shortcut() {
+        let rules = in_force(&Settings::default());
+        for (id, digit) in [("usage.month", "3"), ("usage.quarter", "4")] {
+            let label = |mac| shown(&rules, id, mac, true).map(ToString::to_string);
+            assert_eq!(label(false), Some(format!("mod+shift+{digit}")));
+            assert_eq!(label(true), Some(format!("mod+alt+{digit}")));
         }
     }
 

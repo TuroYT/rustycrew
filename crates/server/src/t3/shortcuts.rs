@@ -52,6 +52,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("theme.select", "theme.choose"),
     ("appearance.cycle", "theme.next"),
     ("composer.stash", "composer.stash"),
+    ("composer.dictation", "composer.dictate"),
     ("composer.sendAlternate", "composer.send_other"),
     ("composer.sendBackground", "composer.send_background"),
     ("composer.sendAndNewThread", "composer.send_and_new"),
@@ -140,6 +141,7 @@ const THEIR_DEFAULTS: &[(&str, &str, &str)] = &[
         "composer.sendAndNextThread",
         "composerFocus && !draftThreadRoute && !turnRunning",
     ),
+    ("mod+shift+d", "composer.dictation", "!terminalFocus"),
     ("mod+f", "chat.find", "!terminalFocus && !previewFocus"),
     (
         "ctrl+shift+,",
@@ -160,22 +162,6 @@ const THEIR_DEFAULTS: &[(&str, &str, &str)] = &[
     ("c", "usage.cost", "usagePageOpen"),
     ("t", "usage.tokens", "usagePageOpen"),
     ("l", "usage.limits", "usagePageOpen"),
-    (
-        "mod+shift+3",
-        "usage.period.month",
-        "usagePageOpen && !isMac",
-    ),
-    (
-        "mod+shift+4",
-        "usage.period.quarter",
-        "usagePageOpen && !isMac",
-    ),
-    ("mod+alt+3", "usage.period.month", "usagePageOpen && isMac"),
-    (
-        "mod+alt+4",
-        "usage.period.quarter",
-        "usagePageOpen && isMac",
-    ),
 ];
 
 fn command_of(theirs: &str) -> Option<&str> {
@@ -287,7 +273,7 @@ fn one(
     };
     let Some(command) = command_of(theirs) else {
         let why = if theirs.starts_with("script.") {
-            "RustyCrew has no shortcuts for the actions of a project."
+            "Set it on the action itself: Settings > Projects > Edit actions."
         } else {
             "RustyCrew has no such command."
         };
@@ -399,6 +385,18 @@ mod tests {
             assert_eq!(line.state, ImportState::Same, "{line:?}");
         }
         assert!(settings.keybinding_rules.is_empty());
+    }
+
+    #[test]
+    fn the_dictation_keys_come_over() {
+        let (settings, lines) = preview(json!([
+            {"key": "mod+shift+d", "command": "composer.dictation", "when": "!terminalFocus"},
+            {"key": "mod+f8", "command": "composer.dictation"},
+        ]));
+        assert_eq!((lines[0].state, lines[0].wanted), (ImportState::New, false));
+        assert_eq!((lines[1].state, lines[1].wanted), (ImportState::New, true));
+        assert_eq!(settings.keybinding_rules[0].command, "composer.dictate");
+        assert_eq!(settings.keybinding_rules.len(), 1);
     }
 
     #[test]

@@ -249,6 +249,9 @@ entries! {
     SETTLE_ON_MERGE = Threads, "settle-on-merge",
         ("Settle when the pull request ends", "Classer à la fin de la pull request"),
         ("Settle a thread when its pull request is merged or closed.", "Classe un fil quand sa pull request est fusionnée ou fermée.");
+    SNOOZE_OPTIONS = Threads, "snooze-options",
+        ("Snooze options", "Options de pause"),
+        ("The choices of every snooze menu, listed soonest first. A weekday means the next one after today.", "Les choix de tous les menus de pause, du plus proche au plus lointain. Un jour de la semaine désigne le prochain après aujourd’hui.");
     AUTO_RESUME = Threads, "auto-resume",
         ("Resume when the usage limit resets", "Reprendre quand la limite d’utilisation est levée"),
         ("A thread stopped by the usage limit goes on by itself once the limit is over. It never uses a reset or extra credit.", "Un fil arrêté par la limite d’utilisation reprend seul une fois la limite passée. Il n’utilise jamais de réinitialisation ni de crédit en plus.");

@@ -41,6 +41,8 @@ pub struct Settings {
     pub wake_on_reviews: bool,
     /// Logins of the bots whose reviews wake it. Others are not heard.
     pub wake_bots: Vec<String>,
+    /// The choices of the snooze menu. It may be empty: a date of one's own stays.
+    pub snooze_presets: Vec<SnoozePreset>,
     /// Models the user starred, in the order they were added.
     pub favorite_models: Vec<FavoriteModel>,
     /// Give agents the RustyCrew tools (list threads, delegate work, schedule).
@@ -104,6 +106,7 @@ impl Default for Settings {
             wake_on_checks: true,
             wake_on_reviews: true,
             wake_bots: Vec::new(),
+            snooze_presets: SnoozePreset::defaults(),
             favorite_models: Vec::new(),
             agent_tools: true,
             browser: BrowserSettings::default(),

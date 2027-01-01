@@ -87,8 +87,9 @@ Use the buttons above, or do it by hand:
 On Windows, Claude Code runs its commands in Git Bash, which comes with
 [Git for Windows](https://git-scm.com).
 
-**Settings > Providers > Claude Code** has two switches, both off at first. If you added Claude Code
-several times, each entry has its own. Only a device with full access can change them.
+**Settings > Providers > Claude Code** has two switches, both off at first. If Claude Code is listed
+several times, as after an [import from T3 Code](differences-from-t3-code.md#bring-your-setup-over)
+with more than one account, each entry has its own. Only a device with full access can change them.
 
 ### Claude in Chrome
 

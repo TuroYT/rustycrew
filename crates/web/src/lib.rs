@@ -2,6 +2,7 @@
 //!
 //! A library, so that its logic can be tested on the host; `main.rs` mounts it.
 
+mod actions;
 pub mod app;
 pub mod clock;
 pub mod commands;

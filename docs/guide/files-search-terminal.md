@@ -78,3 +78,8 @@ with no folder and no line number, as `ls` prints it, is not a link either.
 An action is a command you run often, such as `npm test`. Add one with **Add project script** in
 the thread details, or in **Settings > Projects > Edit actions**. It gets a button in the thread
 details, and runs in a terminal.
+
+Each action has an icon, and can have a shortcut: click the field in the dialog and press the keys.
+They need `Ctrl`, `Alt` or `Cmd`, unless it is a function key. The shortcut works while a thread of
+the project, or a new one, is on screen, but not in a terminal or in a page of the
+[built-in browser](browser.md). If a command uses the same keys, the action wins.

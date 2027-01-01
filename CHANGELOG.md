@@ -52,6 +52,8 @@ Not tried yet: the app for iPhone and iPad on a real device, with a real machine
   code, Connect, several machines, sharing from other apps, and a lock with Face ID. You build it
   yourself on a Mac. It has no notifications, because Apple asks for a paid account for them:
   [docs/IOS.md](docs/IOS.md).
+- The choices of the snooze menu can be changed in **Settings > Threads**.
+- Project actions have an icon and can have a keyboard shortcut.
 
 ### Changed
 
@@ -64,6 +66,9 @@ Not tried yet: the app for iPhone and iPad on a real device, with a real machine
 - Agents that their installer put in `~/.local/bin` or `~/.opencode/bin` are found when the server was
   started with a shorter `PATH`.
 - **Retry** searches the messages again when a search in the sidebar failed. It did nothing before.
+- On a Mac, **Show 30 days** and **Show 90 days** are on `Cmd+Alt+3` and `4`: the system keeps
+  `Cmd+Shift+3` and `4` for screenshots.
+- The import from T3 Code keeps your shortcut for dictation.
 
 ### Security
 

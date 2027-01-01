@@ -195,7 +195,12 @@ impl Commands {
     }
 
     /// Listens to the whole page. `context` is read at each stroke.
-    pub fn listen(self, context: impl Fn() -> Context + 'static) {
+    /// `own` gives what the user bound to these keys outside the catalog, which wins.
+    pub fn listen<F: FnOnce()>(
+        self,
+        context: impl Fn() -> Context + 'static,
+        own: impl Fn(&Stroke, &Context) -> Option<F> + 'static,
+    ) {
         let on_key = move |event: web_sys::KeyboardEvent| {
             // Menus and dialogs handle their own keys.
             if event.default_prevented() || event.is_composing() || layer_is_open() {
@@ -210,6 +215,15 @@ impl Commands {
             // What lies over the conversation closes before the agent stops.
             let is_covered = !context.modal_open && crate::layout::is_covered();
             if event.key() == "Escape" && (is_covered || takes_escape()) {
+                return;
+            }
+            // A key held down must not open a terminal at each repeat.
+            if let Some(run) = own(&stroke, &context) {
+                event.prevent_default();
+                event.stop_propagation();
+                if !event.repeat() {
+                    run();
+                }
                 return;
             }
             let commands = match side_with_focus() {

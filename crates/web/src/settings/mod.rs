@@ -25,6 +25,7 @@ pub mod projects;
 pub mod save;
 pub mod setup;
 pub mod shortcuts;
+pub mod snooze_options;
 pub mod swatches;
 pub mod threads;
 pub mod tools;

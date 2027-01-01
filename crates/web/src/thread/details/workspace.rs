@@ -138,8 +138,11 @@ pub fn Scripts(project: Memo<Option<Project>>) -> impl IntoView {
             let mut entries: Vec<MenuEntry> = scripts
                 .into_iter()
                 .map(|script| {
+                    let icon = crate::actions::icon(script.icon);
+                    let keys = crate::actions::keys_label(&script, app.commands.is_mac());
                     MenuEntry::item(script.name, move || run(&script.command))
-                        .icon(Icon::Play)
+                        .icon(icon)
+                        .shortcut(keys)
                         .into()
                 })
                 .collect();
@@ -154,7 +157,7 @@ pub fn Scripts(project: Memo<Option<Project>>) -> impl IntoView {
         Some(
             view! {
                 <Split
-                    icon=view! { <Glyph icon=Icon::Play/> }.into_any() label=first.name tip=Some(first.command.clone())
+                    icon=view! { <Glyph icon=crate::actions::icon(first.icon)/> }.into_any() label=first.name tip=Some(first.command.clone())
                     menu=t!("Project scripts", "Scripts du projet") on_press=move |()| run(&first.command) entries
                 />
             }

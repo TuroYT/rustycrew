@@ -757,12 +757,20 @@ pub const CATALOG: &[Spec] = &[
         "usage.month",
         USAGE,
         text!("Show 30 days", "Afficher 30 jours"),
-        &[("mod+shift+3", "usagePageOpen")],
+        &[
+            ("mod+shift+3", "usagePageOpen && !isMac"),
+            // macOS takes Cmd+Shift+3 for screenshots.
+            ("mod+alt+3", "usagePageOpen && isMac"),
+        ],
     ),
     spec(
         "usage.quarter",
         USAGE,
         text!("Show 90 days", "Afficher 90 jours"),
-        &[("mod+shift+4", "usagePageOpen")],
+        &[
+            ("mod+shift+4", "usagePageOpen && !isMac"),
+            // macOS takes Cmd+Shift+4 for screenshots.
+            ("mod+alt+4", "usagePageOpen && isMac"),
+        ],
     ),
 ];

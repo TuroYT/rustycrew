@@ -228,7 +228,8 @@ A turn:
 
 Stop pauses the queue. If the agent does not confirm within 10 seconds, its process is killed.
 After a restart of the server, running turns become `Interrupted`, their requests are dropped and
-queues are paused.
+queues are paused. Unless `resume_after_restart` is off, `engine/resume.rs` then plans when those
+threads go on by themselves.
 
 Revert is refused while a turn runs. Files are restored only if asked. Not every agent can rewind
 its conversation, so the next prompt starts a new session with a bounded transcript of the turns

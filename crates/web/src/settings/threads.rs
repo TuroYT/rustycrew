@@ -17,6 +17,9 @@ const MAX_SETTLE_DAYS: u32 = 3650;
 pub fn Threads() -> impl IntoView {
     view! {
         <NewThreads/>
+        <Block title={t!("Snooze", "Pause")}>
+            <super::snooze_options::SnoozeOptions/>
+        </Block>
         <Block title={t!("Restarts", "Redémarrages")}>
             <SwitchRow
                 entry=&index::RESUME_AFTER_RESTART
