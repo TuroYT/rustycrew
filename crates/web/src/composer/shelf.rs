@@ -6,6 +6,7 @@ use super::blocker::Notice;
 use super::config;
 use super::desk::Desk;
 use super::draft::{self, Draft, SendState};
+use super::guard::KeyBanner;
 use super::input::Which;
 use super::limits::LimitsBanner;
 use super::question::QuestionDrawer;
@@ -105,6 +106,8 @@ pub fn Shelf(
                         dismiss=(t!("Keep the current session", "Garder la session actuelle"), Callback::new(move |()| desk.fresh.set(false)))
                     />
                 </Show>
+                // The field holds an answer while the agent asks.
+                <Show when=move || !desk.is_answering()><KeyBanner guard=desk.guard/></Show>
                 <For each=numbered key=|(at, note)| (*at, note.clone()) let:item>
                     <Banner
                         icon=Some(Icon::Paperclip) title=item.1

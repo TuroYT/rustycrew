@@ -159,6 +159,9 @@ The [data folder](settings-and-data.md) holds the conversations, the output of c
 files you attached, and the environment variables you gave to agents. It is not encrypted. Only
 your user can read it, which also means that every program you run can, agents included.
 
+Secrets that you give to an agent [on a card](threads.md#secrets) are files in `secrets/`, readable by
+your user only, for 24 hours. The agent can read them, and so can the other programs you run.
+
 The page never shows the value of a stored variable again, not even to a device with full access.
 
 ## Report a problem

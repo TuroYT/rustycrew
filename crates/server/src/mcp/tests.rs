@@ -1,5 +1,7 @@
 //! The endpoint end to end: JSON-RPC in, real threads and a scripted agent behind it.
 
+mod secrets;
+
 use super::{
     INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, MODERN, UNSUPPORTED_VERSION, handle,
 };
@@ -146,7 +148,7 @@ async fn a_request_without_a_handshake_is_served_in_the_newest_revision() {
         reply["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
         "rustycrew"
     );
-    assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 24);
+    assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 25);
     // Without the version the result stays plain.
     let plain = rpc(&world, &me, request(2, "tools/list", json!({}))).await;
     assert!(plain["result"].get("resultType").is_none());

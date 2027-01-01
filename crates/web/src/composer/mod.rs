@@ -17,8 +17,10 @@ mod effort;
 pub mod field;
 pub mod files;
 pub mod gate;
+mod guard;
 pub mod input;
 mod intake;
+mod keys;
 mod limits;
 pub mod markup;
 mod mentions;
@@ -271,7 +273,9 @@ fn wanted(requests: &[Request]) -> Option<(RequestId, Wanted)> {
         let wanted = match request.body {
             RequestBody::Approval { .. } => Wanted::Approval,
             RequestBody::Plan { .. } => Wanted::Plan,
-            RequestBody::Questions { .. } | RequestBody::Unknown => return None,
+            RequestBody::Questions { .. } | RequestBody::Secret { .. } | RequestBody::Unknown => {
+                return None;
+            }
         };
         Some((request.id.clone(), wanted))
     })
@@ -293,6 +297,7 @@ fn answering(app: App, id: &ThreadId, requests: RwSignal<Vec<Request>>) -> Answe
         requests.with(|requests| asked(requests))
     }));
     let id = id.clone();
+    let thread = id.clone();
     let respond = move |answer: RequestAnswer| {
         let asked = quiz
             .asked
@@ -324,8 +329,9 @@ fn answering(app: App, id: &ThreadId, requests: RwSignal<Vec<Request>>) -> Answe
         quiz,
         can_answer: Signal::derive(move || app.shell.full_access() && app.net.is_live()),
         on_answers: Callback::new(move |()| {
-            respond(RequestAnswer::Answers {
-                answers: quiz.all(),
+            let respond = respond.clone();
+            guard::answers(app, thread.clone(), quiz.all(), quiz.busy, move |answers| {
+                respond(RequestAnswer::Answers { answers });
             });
         }),
         on_dismiss: Callback::new(move |()| dismiss(RequestAnswer::Deny { feedback: None })),

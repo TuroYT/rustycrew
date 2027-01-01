@@ -74,6 +74,8 @@ flowchart TD
 7. Text is truncated on `char` boundaries.
 8. Secrets (pairing codes, tokens) are stored hashed and never logged. The key made from a code
    is stored as it is until the code ends, because an encrypted pairing needs it.
+   What a user hands to an agent is a `SecretText` on the way and then a private file for a day
+   (`secrets.rs`): no row, event or log line has it.
 
 ## The path of a message
 

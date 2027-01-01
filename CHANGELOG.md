@@ -26,6 +26,11 @@ All notable changes to this project are written here. The format follows
   agent knows what was said in the thread; the thread goes on with its work and nothing is added to it.
   Selected words of an answer can be asked about the same way, and **Add to thread** puts an answer
   from the side in your next message.
+- An agent can ask for a password or a key on a card outside the conversation, with the new tool
+  `request_secret`. It gets the path of a private file, deleted after 24 hours.
+- A message that holds an API key or a private key says so before it is sent, and can put the key in
+  such a file instead.
+- Connect: the owner can delete the account of a member, with its sessions, machines and links.
 
 ### Fixed
 

@@ -1,4 +1,5 @@
-//! For the owner: the people of the server, the links that wait, and the switch of each member.
+//! For the owner: the people of the server, the links that wait, and disabling or deleting a
+//! member.
 
 use super::{api, use_connect};
 use crate::app::use_app;
@@ -102,6 +103,29 @@ pub fn Members() -> impl IntoView {
             run();
         }
     };
+    let remove = move |member: Member| {
+        let name = member.name.clone();
+        let run = move || {
+            let (id, name) = (member.id.clone(), member.name.clone());
+            spawn_local(async move {
+                match api::delete_member(&id).await {
+                    Ok(()) => app.ui.toasts.info(tf!(
+                        "The account of {name} is deleted",
+                        "Le compte de {name} est supprimé"
+                    )),
+                    Err(problem) => app.ui.toasts.error(connect.explain(problem)),
+                }
+                load();
+            });
+        };
+        app.ui.ask(
+            Question::new(
+                tf!("Delete {name}?", "Supprimer {name} ?"),
+                t!("The account goes with its sessions, known browsers, machines and links, and everything is signed out at once. Threads and files on the machines of this member are not touched. This cannot be undone.", "Le compte disparaît avec ses sessions, ses navigateurs connus, ses machines et ses liens, et tout est aussitôt déconnecté. Les fils et les fichiers sur les machines de ce membre ne sont pas touchés. C’est définitif."),
+            ),
+            vec![Choice::danger(t!("Delete account", "Supprimer le compte"), run)],
+        );
+    };
     let cancel = move |id: i64| {
         spawn_local(async move {
             match api::cancel_invitation(id).await {
@@ -150,7 +174,7 @@ pub fn Members() -> impl IntoView {
                     <For
                         each=move || members.get()
                         key=|member| format!("{member:?}")
-                        children=move |member| view! { <MemberRow member reset=make switch/> }
+                        children=move |member| view! { <MemberRow member reset=make switch remove/> }
                     />
                     <For
                         each=move || waiting.get()
@@ -178,6 +202,7 @@ fn MemberRow(
     member: Member,
     reset: impl Fn(Option<String>) + Copy + Send + Sync + 'static,
     switch: impl Fn(Member, bool) + Copy + Send + Sync + 'static,
+    remove: impl Fn(Member) + Copy + Send + Sync + 'static,
 ) -> impl IntoView {
     let Member {
         id,
@@ -189,6 +214,7 @@ fn MemberRow(
         created_at,
         ..
     } = member.clone();
+    let to_remove = member.clone();
     let app = use_app();
     let format = app.prefs.memo(|prefs| prefs.time_format);
     let note = move || {
@@ -222,6 +248,13 @@ fn MemberRow(
                 on:click=move |_| switch(member.clone(), !disabled)
             >
                 {if disabled { t!("Enable", "Activer") } else { t!("Disable", "Désactiver") }}
+            </Button>
+            <Button
+                kind=Kind::DestructiveOutline size=Size::Xs
+                attr:aria-label=tf!("Delete {name}", "Supprimer {name}")
+                on:click=move |_| remove(to_remove.clone())
+            >
+                {common::DELETE.get()}
             </Button>
         }.into_any(),
     };

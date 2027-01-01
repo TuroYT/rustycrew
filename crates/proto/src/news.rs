@@ -133,7 +133,7 @@ impl Notice {
             .filter(|request| visited.is_none_or(|visited| request.created_at > visited))
             .map(|request| {
                 let news = match request.body {
-                    RequestBody::Questions { .. } => News::Question,
+                    RequestBody::Questions { .. } | RequestBody::Secret { .. } => News::Question,
                     _ => News::Approval,
                 };
                 notice(news, request.created_at, Some(request.id.clone()))

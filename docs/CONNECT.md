@@ -22,9 +22,9 @@ The Android app is described in [ANDROID.md](ANDROID.md). It uses the same chann
 2. Open `https://connect.example.com`. Type the setup code, a name and a password.
 3. The machine list is empty and shows the command to run.
 
-### Invite a member, reset one, disable one
+### Invite a member, reset one, disable one, delete one
 
-All three are in Settings > Members, for the owner.
+All four are in Settings > Members, for the owner.
 
 - **Invite a member** makes a link, `https://connect.example.com/join#7K2M-9QXD-0HTR`, valid for 24 hours and
   once. The code is after `#`, so no log or referrer has it. The owner sends it by any means. The
@@ -36,6 +36,10 @@ All three are in Settings > Members, for the owner.
   refuses sign-in and cancels the member's reset link. Machines, approvals and their data stay, so
   **Enable** brings the account back: the member signs in again, and the machines reconnect by
   themselves. The owner cannot be disabled and has no link: `reset-owner` is for that.
+- **Delete** asks first, then removes the account for good, disabled or not: sessions, known browsers,
+  machines, links and activity go, and every socket closes at once. The name is free again. What is on
+  the machines of the member stays there, and each can be linked to another account. The owner cannot
+  be deleted.
 
 A wrong code on `/join` counts against the address like a wrong setup code.
 
@@ -415,6 +419,7 @@ the device signs the handshake hash. Each connection has new session keys.
 | Unlink on the machine | At once, even when Connect is down |
 | Remove a machine in Connect | At once. LAN and Tailscale access is untouched |
 | Disable a member | At once: sessions, circuits and links close |
+| Delete a member | At once: the same, and the account and its machines are gone from Connect |
 
 ## What a compromised Connect server can do
 

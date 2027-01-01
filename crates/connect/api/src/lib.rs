@@ -318,7 +318,7 @@ pub struct Invited {
     pub expires_at: Millis,
 }
 
-/// `PUT /api/members/{id}`
+/// `PUT /api/members/{id}`. `DELETE` on the same path deletes the member, without a body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Disable {
     pub disabled: bool,

@@ -5,6 +5,7 @@ use crate::api::existing_thread;
 use crate::{
     Shared,
     engine::{NewThread, limits},
+    secrets,
     util::internal,
 };
 use rustycrew_proto::{rpc::*, *};
@@ -46,6 +47,15 @@ pub async fn delete(app: &Shared, call: ThreadDelete) -> Reply<()> {
         .await?;
     crate::scheduler::target_gone(app, None, Some(&call.id)).await;
     Ok(())
+}
+
+/// A secret that was pasted in a message, which then names the file instead.
+pub async fn keep_secret(app: &Shared, call: SecretKeep) -> Reply<String> {
+    if let Some(id) = &call.thread_id {
+        existing_thread(app, id).await?;
+    }
+    let path = secrets::keep(&app.config, call.thread_id.as_ref(), call.value).await?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 pub async fn archived(app: &Shared) -> Reply<Vec<Thread>> {

@@ -46,6 +46,9 @@ rustycrew status        # shows the folder
 cp -a ~/.local/share/rustycrew ~/rustycrew-backup
 ```
 
+The copy also holds the [secrets](threads.md#secrets) you gave to agents in the last 24 hours. Delete
+`secrets/` in it if it goes to another place.
+
 Copy it while the server is stopped: a copy of a database in use can be broken. To restore, stop
 the server and put the folder back.
 

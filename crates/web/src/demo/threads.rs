@@ -144,6 +144,13 @@ pub fn list(now: Millis) -> Vec<Thread> {
             },
         ),
         make(
+            "secret",
+            "ledger",
+            "Compare the plans with Stripe",
+            10 * MINUTE,
+            &|t| busy(t, ThreadStatus::NeedsAnswer),
+        ),
+        make(
             "waiting",
             "ledger",
             "Run the import against last year's statements",

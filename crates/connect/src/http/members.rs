@@ -1,5 +1,5 @@
-//! The owner's people: links that make a member or give one a new password, and the switch
-//! that disables a member. Also the page where a link is used.
+//! The owner's people: links that make a member or give one a new password, the switch that
+//! disables a member, and deleting one. Also the page where a link is used.
 
 use super::{
     Failure, Owner, Reply, Shared, Visitor, body,
@@ -82,6 +82,20 @@ pub(super) async fn disable(
         tracing::info!(member = id, disabled, "a member was switched");
     }
     found(changed)
+}
+
+/// Deletes a member and all that belongs to them, also while they use it. The name is free again.
+pub(super) async fn delete(
+    State(app): State<Shared>,
+    _: Owner,
+    Path(id): Path<String>,
+) -> Reply<StatusCode> {
+    let deleted = app.store.delete_member(id.clone()).await?;
+    if deleted {
+        app.relay.end(|account, _| account == id);
+        tracing::info!(member = id, "a member was deleted by the owner");
+    }
+    found(deleted)
 }
 
 /// What a link is for, once the person has opened it.

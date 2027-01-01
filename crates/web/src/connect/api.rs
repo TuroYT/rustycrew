@@ -149,6 +149,11 @@ pub async fn set_disabled(id: &str, disabled: bool) -> Reply<()> {
     send(Method::PUT, &path, Some(&Disable { disabled })).await
 }
 
+pub async fn delete_member(id: &str) -> Reply<()> {
+    let path = format!("/api/members/{}", crate::router::encode(id));
+    act(Method::DELETE, &path).await
+}
+
 /// What a link is for. A refusal is about the link and not about a session.
 pub async fn join_look(code: &str) -> Reply<Joining> {
     let body = Look {

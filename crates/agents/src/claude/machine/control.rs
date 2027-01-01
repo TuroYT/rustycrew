@@ -39,9 +39,13 @@ impl Machine {
                 };
                 deny(refusal(what, feedback))
             }
-            (RequestAnswer::Answers { .. } | RequestAnswer::ApprovePlan { .. }, _) => {
-                deny("The user's answer did not fit this request".to_owned())
-            }
+            // A secret never comes here: the server keeps it.
+            (
+                RequestAnswer::Answers { .. }
+                | RequestAnswer::ApprovePlan { .. }
+                | RequestAnswer::Secret { .. },
+                _,
+            ) => deny("The user's answer did not fit this request".to_owned()),
         };
         if response["behavior"] == "deny" {
             self.denied.push(ask.tool_use_id);

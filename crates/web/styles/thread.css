@@ -1188,6 +1188,22 @@ button.read-path:hover {
 .approval-note {
   color: var(--warning-foreground);
 }
+.approval-asked > .field {
+  width: min(100%, 28rem);
+}
+.secret-label,
+.secret-pasted {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.secret-label > label {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .approval-refused {
   margin-top: 0.75rem;
   color: var(--muted-foreground);
