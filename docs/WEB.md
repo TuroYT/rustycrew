@@ -72,7 +72,7 @@ cargo clippy -p rustycrew-web --features demo --target wasm32-unknown-unknown --
 | `clock.rs`, `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Times and dates, code colours, notifications, lost connection, pairing |
 | `connect/` | The pages of a Connect server, shown when it serves the page: setup, sign-in, machines, settings. They have their own addresses (`page.rs`) and calls (`api.rs`) |
 | `remote/` | A machine opened through Connect: `line` (the encrypted session on a WebSocket), `link` (calls, files and pairing over it), `vault` (the keys of this browser, in IndexedDB), `switcher` |
-| `phone/` | The Android app around the page, when there is one: `link` (the connection), `switcher` (machines), `share` (what other apps send), `settings` (lock, updates), back, safe areas, clipboard, saving files |
+| `phone/` | The Android or iPhone app around the page, when there is one: `link` (the connection), `switcher` (machines), `share` (what other apps send), `settings` (lock, updates), back, safe areas, clipboard, saving files |
 | `demo/` | The made-up server |
 
 ### From one area to another
@@ -105,7 +105,7 @@ let app = use_app();
 Call `use_app` in the body of a component, not in an event handler, where it panics. `App` is `Copy`:
 move it into as many closures as needed. Every call is a struct of `rustycrew_proto::rpc`.
 
-The address of the machine is `app.address()`. The page's own origin is another one in the Android app.
+The address of the machine is `app.address()`. The page's own origin is another one in the apps.
 
 ```rust
 // Fire it. An error shows as a toast.

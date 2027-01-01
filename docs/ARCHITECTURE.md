@@ -58,7 +58,7 @@ flowchart TD
 | `fake-agent` | A scripted agent that speaks the three protocols, for tests. |
 | `connect` | The `rustycrew-connect` server, to reach machines from anywhere: [CONNECT.md](CONNECT.md). `connect/api` has the types it shares with the page. |
 | `peer` | The encrypted channel between a machine and its clients, through Connect. |
-| `mobile` | The core of the Android app: [ANDROID.md](ANDROID.md). |
+| `mobile` | The core of the two apps: [ANDROID.md](ANDROID.md), [IOS.md](IOS.md). |
 
 `store`, `agents`, `git`, `term` and `browser` never depend on each other or on `server`.
 

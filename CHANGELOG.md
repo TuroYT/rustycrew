@@ -6,6 +6,15 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+Not tried yet: the app for iPhone and iPad on a real device, with a real machine, a camera or Face ID.
+
+### Added
+
+- An app for iPhone and iPad with the same core and the same page as the Android app: pairing by QR code, link or
+  code, Connect, several machines, sharing from other apps, and a lock with Face ID. You build it
+  yourself on a Mac. It has no notifications, because Apple asks for a paid account for them:
+  [docs/IOS.md](docs/IOS.md).
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

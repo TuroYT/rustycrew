@@ -28,7 +28,8 @@ You can [install it](getting-started.md) on Linux, macOS or Windows, or build it
   the way you would in a terminal, with your account and your configuration.
 
 An optional [desktop window](desktop-window.md) shows the same page outside of the browser. There are
-also an [Android app](pairing.md#with-the-android-app) and a [relay to host
+also an [Android app](pairing.md#with-the-android-app), one for
+[iPhone and iPad](pairing.md#with-the-iphone-and-ipad-app), and a [relay to host
 yourself](pairing.md#from-anywhere-without-tailscale), for when you are away.
 
 Closing the page does not stop an agent. Stopping the server does.

@@ -48,7 +48,7 @@ Start with [Build and first start](guide/getting-started.md).
 | [WEB.md](WEB.md) | The web client |
 | [DESIGN.md](../DESIGN.md) | Colours, sizes, wording |
 
-The relay to host yourself and the Android app: [CONNECT.md](CONNECT.md) and [ANDROID.md](ANDROID.md),
+The relay to host yourself and the apps: [CONNECT.md](CONNECT.md), [ANDROID.md](ANDROID.md) and [IOS.md](IOS.md),
 with how they work, how to deploy them and what was tested.
 
 ## How the guide is made
