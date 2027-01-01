@@ -68,6 +68,8 @@ impl Server {
 
     pub fn spawn(world: &World, options: &[&str]) -> Self {
         let mut command = world.command(&["serve", "--no-open"]);
+        // No test may reach GitHub. Nothing listens there.
+        command.env("RUSTYCREW_TEST_RELEASES", "0");
         let (stdout, stderr) = (world.path("stdout"), world.path("stderr"));
         let child = command
             .args(options)

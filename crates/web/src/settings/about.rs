@@ -94,6 +94,9 @@ pub fn About() -> impl IntoView {
             <Fact label={t!("This device", "Cet appareil")} value=text(|s| access_label(s.access).to_owned())/>
             <Fact label={t!("Server user's home", "Dossier personnel de l’utilisateur du serveur")} value=text(|s| s.home.clone()) mono=true/>
         </Block>
+        <Block title={t!("Updates", "Mises à jour")}>
+            <crate::host::UpdateRows/>
+        </Block>
         <p class="note">
             {move || data_folder(app.shell.is_on_windows())}
         </p>

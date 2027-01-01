@@ -10,6 +10,7 @@ use rustycrew_server::{
     auth::{Auth, normalize_host},
     config::{DEFAULT_PORT, create_private_dir},
     http::Server,
+    updates,
 };
 use std::{
     io::{self, Write},
@@ -48,6 +49,14 @@ pub struct ServeArgs {
         value_name = "PORT"
     )]
     pub test_openrouter: Option<u16>,
+    /// Look for new versions on this computer instead of GitHub, for tests
+    #[arg(
+        long,
+        env = "RUSTYCREW_TEST_RELEASES",
+        hide = true,
+        value_name = "PORT"
+    )]
+    pub test_releases: Option<u16>,
     #[command(flatten)]
     pub home: HomeArgs,
 }
@@ -64,6 +73,11 @@ pub async fn run(args: ServeArgs) -> anyhow::Result<ExitCode> {
         config.openrouter = format!("http://127.0.0.1:{port}");
     }
     config.count_history = true;
+    config.keep_awake = true;
+    config.releases = match args.test_releases {
+        Some(port) => format!("http://127.0.0.1:{port}"),
+        None => updates::GITHUB.into(),
+    };
 
     let _log = start_logging(&home)?;
     // From here on, so that being asked early is not missed.

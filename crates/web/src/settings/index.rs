@@ -183,6 +183,13 @@ entries! {
         ("Word wrap", "Retour à la ligne"),
         ("Wrap long lines of code instead of scrolling sideways.", "Replie les longues lignes de code au lieu de défiler sur le côté.");
 
+    KEEP_AWAKE = General, "keep-awake",
+        ("Keep the computer awake", "Garder l’ordinateur éveillé"),
+        ("The machine that runs RustyCrew does not fall asleep by itself while an agent works. Its screen may still turn off.", "La machine qui fait tourner RustyCrew ne se met pas en veille d’elle-même tant qu’un agent travaille. L’écran peut tout de même s’éteindre.");
+    CHECK_UPDATES = About, "check-updates",
+        ("Look for new versions", "Chercher les nouvelles versions"),
+        ("The server asks GitHub once a day whether a newer RustyCrew is out. Nothing is sent about you and nothing is installed.", "Le serveur demande une fois par jour à GitHub si un RustyCrew plus récent est sorti. Rien sur vous n’est envoyé et rien n’est installé.");
+
     SEND_KEY = Chat, "send-key",
         ("Send shortcut", "Raccourci d’envoi"),
         ("Choose when Enter sends a prompt or inserts a new line.", "Choisissez quand Entrée envoie un prompt ou insère une ligne.");

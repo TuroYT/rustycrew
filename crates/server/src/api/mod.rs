@@ -224,6 +224,9 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         }
         Call::TerminalClose(call) => done(app.terminals.close(app, &call.id)),
 
+        Call::AwakeGet(_) => done(Ok(app.awake.get())),
+        Call::UpdateGet(_) => done(Ok(app.updates.get(app).await)),
+        Call::UpdateCheck(_) => done(app.updates.check(app).await),
         Call::BrowserHostGet(_) => done(app.browser.host(app).await),
         Call::DevServersList(call) => done(app.browser.servers(app, &call.thread_id).await),
         Call::BrowserOpen(call) => done(app.browser.open(app, call).await),

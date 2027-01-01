@@ -47,11 +47,13 @@ use windows_sys::{
                 JobObjectExtendedLimitInformation, QueryInformationJobObject,
                 SetInformationJobObject, TerminateJobObject,
             },
+            Power::{PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest},
+            SystemServices::POWER_REQUEST_CONTEXT_VERSION,
             Threading::{
                 CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess, GetProcessTimes, INFINITE,
-                OpenEventW, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
-                PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE, SetEvent,
-                WaitForSingleObject,
+                OpenEventW, OpenProcess, OpenProcessToken, POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME,
+                PROCESS_TERMINATE, REASON_CONTEXT, REASON_CONTEXT_0, SetEvent, WaitForSingleObject,
             },
         },
         UI::{
@@ -275,6 +277,29 @@ pub fn with_error_output(file: &File, write: impl FnOnce()) -> io::Result<()> {
 pub fn take_error_output() {
     // SAFETY: the handle may be null, and nothing keeps the one it had.
     unsafe { SetStdHandle(STD_ERROR_HANDLE, null_mut()) };
+}
+
+/// Keeps the system from sleeping by itself until the handle is closed, which Windows does
+/// when this process ends.
+pub fn stay_awake(reason: &str) -> io::Result<OwnedHandle> {
+    let mut reason = wide(reason);
+    let context = REASON_CONTEXT {
+        Version: POWER_REQUEST_CONTEXT_VERSION,
+        Flags: POWER_REQUEST_CONTEXT_SIMPLE_STRING,
+        Reason: REASON_CONTEXT_0 {
+            SimpleReasonString: reason.as_mut_ptr(),
+        },
+    };
+    // SAFETY: the context and its text outlive the call, which copies them.
+    let request = unsafe { PowerCreateRequest(&context) };
+    if request == INVALID_HANDLE_VALUE || request.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the handle was just made and nobody else has it. Closing it ends the request.
+    let request = unsafe { OwnedHandle::from_raw_handle(request) };
+    // SAFETY: the handle is open.
+    check(unsafe { PowerSetRequest(request.as_raw_handle(), PowerRequestSystemRequired) })?;
+    Ok(request)
 }
 
 /// The name under which Windows groups the windows of this program and its notifications,

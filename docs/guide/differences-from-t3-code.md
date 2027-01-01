@@ -21,6 +21,13 @@ is about the versions we compared, in December 2026.
 | Data | Its own SQLite database. [Projects, agents and settings of T3 Code](#bring-your-setup-over) can be imported. Its conversations cannot, but past sessions of Claude Code and Codex can. |
 | Desktop window | The web view of the system |
 
+## Done differently
+
+- Keeping the computer awake: it is held while an agent works and half a minute more, not while a
+  thread waits for you or while checks of a pull request run.
+- New versions: on a computer you are told that one is out, with a link to it. It is not downloaded
+  or installed for you.
+
 ## Not here
 
 - An app for iOS. There is [one for Android](pairing.md#with-the-android-app), which was tried on emulators only. Any phone can use the web page.

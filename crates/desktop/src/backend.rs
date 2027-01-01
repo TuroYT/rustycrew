@@ -214,6 +214,10 @@ async fn bind_to(folder: &Folder, port: u16) -> anyhow::Result<Server> {
     let mut config = Config::new(folder.home().to_owned(), address);
     // Tests start servers too, and must not read the conversations of who runs them.
     config.count_history = !cfg!(test);
+    config.keep_awake = !cfg!(test);
+    if !cfg!(test) {
+        config.releases = rustycrew_server::updates::GITHUB.into();
+    }
     Server::bind(config).await
 }
 

@@ -59,6 +59,7 @@ This list is made from the program.
 | Machines |  |
 | App lock | Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. Notifications then leave out the command that an agent wants to run. |
 | Version of the app | The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree. |
+| Keep the computer awake | The machine that runs RustyCrew does not fall asleep by itself while an agent works. Its screen may still turn off. |
 
 ### Appearance
 
@@ -135,6 +136,12 @@ This list is made from the program.
 |---|---|
 | Connect server | Lists this machine on a Connect server, where you sign in from any device. |
 | Browsers through Connect | A browser runs the pages that your Connect server sends it, so whoever controls that server could change them. The app does not depend on it. |
+
+### About
+
+| Setting | What it does |
+|---|---|
+| Look for new versions | The server asks GitHub once a day whether a newer RustyCrew is out. Nothing is sent about you and nothing is installed. |
 
 <!-- end of settings -->
 

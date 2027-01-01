@@ -16,6 +16,7 @@ pub mod fuzzy;
 #[cfg(test)]
 mod guide;
 pub mod highlight;
+mod host;
 pub mod keys;
 pub mod layout;
 pub mod net;

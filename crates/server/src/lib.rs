@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod awake;
 pub mod browser;
 pub mod catalog;
 pub mod config;
@@ -16,6 +17,7 @@ pub mod resets;
 pub mod scheduler;
 pub mod t3;
 pub mod terminals;
+pub mod updates;
 mod util;
 
 pub use config::Config;
@@ -42,6 +44,10 @@ pub struct App {
     pub counting: counting::Counting,
     /// What is known of the rate limit resets of each account.
     pub resets: resets::Accounts,
+    /// Keeps the machine awake while agents work.
+    pub awake: awake::KeepAwake,
+    /// What is known of newer releases.
+    pub updates: updates::Updates,
     /// The private key by which devices recognise this machine.
     pub machine: rustycrew_peer::MachineSecret,
 }
@@ -66,6 +72,8 @@ impl App {
             counting: counting::Counting::default(),
             // Of nobody: no device connects to it.
             resets: Default::default(),
+            awake: Default::default(),
+            updates: Default::default(),
             machine: rustycrew_peer::MachineSecret::generate()?,
             config,
         }))

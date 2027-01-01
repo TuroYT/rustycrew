@@ -118,6 +118,8 @@ fn open_app(data: PathBuf, timing: Timing) -> Shared {
         dictation: Default::default(),
         counting: Default::default(),
         resets: Default::default(),
+        awake: Default::default(),
+        updates: Default::default(),
         machine: rustycrew_peer::MachineSecret::generate().unwrap(),
         config,
     })

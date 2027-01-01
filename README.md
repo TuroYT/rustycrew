@@ -139,9 +139,10 @@ RustyCrew runs commands with your rights, so access to it is access to your mach
 listens on 127.0.0.1 unless you ask otherwise. Another device needs a pairing code that
 works once and expires after 15 minutes. The agents are not sandboxed by RustyCrew.
 
-There is no telemetry, and by itself the server calls no address on the internet: it looks for no
-updates and downloads no list of models. If you link it to a RustyCrew Connect server, it connects to
-that one. There are two exceptions, both off until you turn them on:
+There is no telemetry, and the server downloads no list of models. By itself it makes one request on
+the internet: once a day it asks GitHub whether a newer RustyCrew is out, which you can turn off in
+**Settings > About**. If you link it to a RustyCrew Connect server, it also connects to that one.
+Two more features call out, both off until you turn them on:
 [dictation](docs/guide/dictation.md) sends what you say to OpenRouter when you press the microphone,
 and [Claude rate limit resets](docs/guide/usage.md#rate-limit-resets) ask `api.anthropic.com` when
 you check for them or use one. The agents do send your messages to the company that runs their model.

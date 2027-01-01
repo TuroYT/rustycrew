@@ -84,12 +84,15 @@ profile only for RustyCrew works too.
 
 RustyCrew has no telemetry, and the project has no server of its own that it could talk to.
 
-By itself the server calls no address on the internet. It does not look for new versions of itself or
-of the agents, and it downloads no list of models: the menu shows those that your agent reports. If
-you link the server to a Connect server, it connects to that one and to nothing else: see below. The
-Android app asks GitHub for a newer version only when you press the button for it.
+By itself the server makes one request: once a day it asks `api.github.com` for the latest release of
+RustyCrew. The request carries no version and no id, but GitHub sees the address of your network, as
+with any page. Nothing is downloaded or installed. Turn it off with **Look for new versions** in
+**Settings > About**. The server does not look for new versions of the agents, and it downloads no
+list of models: the menu shows those that your agent reports. If you link the server to a Connect
+server, it also connects to that one: see below. The Android app asks GitHub for a newer version only
+when you press the button for it.
 
-There are two exceptions, and both are off until you turn them on.
+Two more features call out, and both are off until you turn them on.
 
 The first is [Claude rate limit resets](usage.md#rate-limit-resets). With **Look for Claude
 resets** on, the server calls `api.anthropic.com` when you press **Check for resets** or use a reset,

@@ -41,6 +41,10 @@ pub struct Settings {
     /// The browser that threads share with their agents.
     pub browser: BrowserSettings,
     pub dictation: DictationSettings,
+    /// Keep the machine from sleeping while an agent works.
+    pub keep_awake: bool,
+    /// Ask GitHub once a day whether there is a newer RustyCrew.
+    pub check_updates: bool,
     /// Shell for terminals. Empty uses the login shell.
     pub shell: String,
     /// Agents besides the built-in ones, and overrides of the built-in ones.
@@ -80,6 +84,8 @@ impl Default for Settings {
             agent_tools: true,
             browser: BrowserSettings::default(),
             dictation: DictationSettings::default(),
+            keep_awake: true,
+            check_updates: true,
             shell: String::new(),
             agents: BTreeMap::new(),
             keybindings: BTreeMap::new(),

@@ -146,6 +146,8 @@ impl World {
             dictation: crate::dictation::Dictation::default(),
             counting: Default::default(),
             resets: Default::default(),
+            awake: Default::default(),
+            updates: Default::default(),
             machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });
