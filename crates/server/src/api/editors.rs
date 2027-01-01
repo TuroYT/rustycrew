@@ -245,7 +245,7 @@ pub async fn open(app: &Shared, client: ClientId, call: EditorOpen) -> Reply<()>
 /// The id that asks for the system's own program for a file. It is in no list of editors.
 const SYSTEM: &str = "system";
 
-/// Opens a picture, video or sound with what the system uses for it. Nothing else: for other
+/// Opens a picture, video, sound or PDF with what the system uses for it. Nothing else: for other
 /// files that would be to run them.
 fn system(places: &Places, folder: &Path, file: &Path) -> Reply<Launch> {
     let refused = || invalid("Only pictures, videos, sounds and PDF files can be opened this way.");
@@ -596,6 +596,10 @@ mod tests {
             put("a.desktop", b"\x89PNG\r\n\x1a\nrest"),
             put("b.png", b"[Desktop Entry]\n"),
         ] {
+            assert!(system(&only(bin.path()), &root, &file).is_err(), "{file:?}");
+        }
+        system(&only(bin.path()), &root, &put("a.PDF", b"%PDF-1.7")).unwrap();
+        for file in [put("b.pdf", b"<html>"), put("c.sh", b"%PDF-1.7")] {
             assert!(system(&only(bin.path()), &root, &file).is_err(), "{file:?}");
         }
         assert!(system(&only(Path::new("")), &root, &put("c.gif", b"GIF89a")).is_err());
