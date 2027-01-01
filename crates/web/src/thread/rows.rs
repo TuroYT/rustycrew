@@ -74,7 +74,7 @@ fn Answer(row: Arc<Row>) -> impl IntoView {
     let streaming = Memo::new(move |_| body.with(ItemBody::is_open));
     view! {
         <article class="answer">
-            <Markdown text streaming/>
+            <Markdown text streaming media=true/>
             <Show when=move || blank.get() && !streaming.get()>
                 <p class="muted">{t!("(empty response)", "(réponse vide)")}</p>
             </Show>
