@@ -108,7 +108,7 @@ to use the built-in one.
 ## OpenCode, Gemini CLI and other ACP agents
 
 Any program that speaks version 1 of the [Agent Client Protocol](https://agentclientprotocol.com)
-over standard input and output can work here. OpenCode and Gemini CLI are listed already. For
+over standard input and output can work here. OpenCode, Gemini CLI and GitHub Copilot are listed already. For
 another one, open **Settings > Providers > Add provider** and fill in:
 
 - **Id**: a short name in lowercase letters. It cannot be changed later.
@@ -154,7 +154,7 @@ your data folder, which is readable by your user only but is not encrypted.
 |---|---|
 | `claude is not installed or not on PATH. Install it, or give its full path in the agent's settings.` | The server looks for the program on the `PATH` it was started with. If the agent works in your terminal, write the full path (`which claude`) in the field **Command**. |
 | `Claude Code is not signed in. Run claude auth login in a terminal on the machine that runs RustyCrew, then try again.` | Do that as the same user that runs the server. |
-| `… needs you to sign in …` or `Authentication required. To sign in, …` | For Copilot, run `copilot login` as the user that runs the server. |
+| `… To sign in, open a terminal on the machine that runs RustyCrew …` with GitHub Copilot | Run `copilot login` as the user that runs the server. |
 | `Codex is not signed in. Run codex login in a terminal on the machine that runs RustyCrew, then try again.` | The same, for Codex. |
 | `… did not answer within 20 seconds.` | Start the program in a terminal and see what it waits for. |
 | `… did not start within … seconds. Is it an Agent Client Protocol agent?` | The program started but does not speak the protocol. It often needs an argument such as `--acp`. |
