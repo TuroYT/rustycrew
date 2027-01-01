@@ -49,7 +49,7 @@ when one waits for a person, tell the user. A thread never gets more rights than
 const MEDIA_INSTRUCTIONS: &str = "Your answers can show pictures, videos and sounds to the user. \
 Write ![caption](path/to/file.png), or put the path alone on its own line, with a blank line around it. \
 The file must be inside your working folder: copy a screenshot there first, in a folder git ignores, \
-and write <...> around a path that has spaces. PNG, JPEG, GIF, WebP, MP4, WebM and common sound formats work, SVG does not. \
+write <...> around a path that has spaces, and give each new screenshot a new name, so older messages keep theirs. PNG, JPEG, GIF, WebP, MP4, WebM and common sound formats work, SVG does not. \
 Pictures on the web are not loaded, they stay links.";
 
 /// A tool call that failed in a way its caller can read and act on.
