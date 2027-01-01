@@ -19,7 +19,7 @@ stop them like any other.
 - An agent gets no more rights than its own thread has. A **Supervised** thread cannot start one
   with **Full access**.
 - While its thread plans, what it starts or schedules plans too, and it cannot message or stop a
-  thread that does not plan. An agent without a plan mode, such as Codex, then gets no work from it.
+  thread that does not plan. An agent without a plan mode then gets no work from it.
 - It cannot answer approvals, neither its own nor those of another thread. Those come to you.
 - One thread has at most 8 unfinished threads below it, and there are at most 3 levels. The runs of
   a scheduled task that it made count too: when there is no place, the run waits.

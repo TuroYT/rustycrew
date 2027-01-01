@@ -6,6 +6,23 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Codex: plan mode. The plan is a card that waits for your decision, and until then its sandbox lets
+  Codex write nowhere.
+- Codex: **Auto-accept edits**. Changes to files in the folder of the thread go through, commands still
+  ask. Files outside of it, `.git`, `.codex` and `.agents` ask as well.
+- Codex: `/compact` summarizes the conversation, and `/goal` gives Codex a goal that it works on turn
+  after turn. **Stop** pauses the goal.
+
+### Security
+
+- Plan mode with Claude Code: RustyCrew now asks you before every command, tool or file change that is
+  not known to only read. Before, a rule like "always allow" in the settings of Claude Code let a command
+  write while it planned.
+- Codex no longer keeps what you allowed for the session by itself, except for commands in its sandbox.
+  RustyCrew remembers it, and asks again in plan mode.
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

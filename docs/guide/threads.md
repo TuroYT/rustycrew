@@ -27,7 +27,7 @@ Not every agent has every mode:
 | | Claude Code | Codex | ACP agents |
 |---|---|---|---|
 | Supervised | yes | yes | yes |
-| Auto-accept edits | yes | no | yes |
+| Auto-accept edits | yes | yes | yes |
 | Auto | yes | yes | no |
 | Full access | yes | yes | yes |
 
@@ -35,6 +35,10 @@ These modes are the agents' own. RustyCrew passes your choice on and shows what 
 does not put them in a sandbox. Codex brings one: outside of **Full access** it may write in
 the folder of the thread only. For an ACP agent, RustyCrew answers the permission requests
 that the agent sends, so an agent that does not ask is not held back.
+
+Codex has no mode of its own for **Auto-accept edits**. It asks about every change, and RustyCrew
+says yes when all the files are in the folder of the thread. It still asks you about a file outside of
+it, and about `.git`, `.codex` and `.agents`.
 
 ## Approvals
 
@@ -73,7 +77,19 @@ code and proposes a plan without changing anything. On the card you then choose:
 
 The **…** menu of the plan copies it, downloads it as Markdown or saves it in the workspace.
 
-Codex has no plan mode.
+Until you start the work, RustyCrew holds the agent back, also in **Auto-accept edits**, **Auto** and
+**Full access**:
+
+- **Claude Code**: commands that only read, such as `ls`, `rg` or `git log`, go through. Everything that
+  could change something asks you first, even if a rule in your Claude settings allows it: file changes,
+  every command that RustyCrew does not know as harmless, tools of MCP servers, and every script of
+  [Code Mode](agents.md#code-mode).
+- **Codex**: its sandbox lets it write nowhere, and it asks you to step out of it. What you allowed for the
+  session asks again. A command that a rule of your own Codex configuration allows still runs, because
+  Codex does not tell anyone.
+- **ACP agents**: only reading and searching in the folder of the thread goes without a question.
+
+With Codex, a message that you send while the plan waits counts as a request for changes.
 
 ## Write while the agent works
 
@@ -181,6 +197,23 @@ In the message field:
 | `$` | a skill of the agent |
 | `/` | a command of the agent or of RustyCrew |
 | `#` | a pull request of the repository |
+
+### Commands of Codex
+
+| Command | What it does |
+|---|---|
+| `/compact` | Summarizes the conversation to free up context |
+| `/goal` and what you want | Gives Codex a goal. It begins one turn after another until the goal is reached |
+| `/goal` | Shows the goal and how far it is |
+| `/goal pause`, `/goal resume` | Stops after the turn that runs, and goes on |
+| `/goal clear` | Removes the goal |
+
+They wait for the end of the turn that runs. To stop a goal at once, press **Stop**: that pauses it
+too. It is also paused when you change the permission mode or turn on plan mode, and when the server was
+restarted. Send `/goal resume` to go on. A goal uses your limits until it is reached, so keep an eye on
+it. There are no goals in plan mode.
+
+### Commands of RustyCrew
 
 RustyCrew's own commands:
 

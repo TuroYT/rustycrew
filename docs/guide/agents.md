@@ -62,7 +62,7 @@ announces never names the script tool: look at a thread, not at that list.
 
 In the thread, a script has a line of its own. Open it to read the code and what came out of it. The
 commands, reads and edits that it made follow it, and ask for your approval like any other. In the mode
-**Auto**, Claude Code judges the script as a whole.
+**Auto**, Claude Code judges the script as a whole. In plan mode, every script asks first.
 
 Turned on, it applies to new threads: one that began without it goes on without it. Turned off, every
 thread leaves it with its next message.
@@ -80,8 +80,9 @@ in the thread tells you if the browser was left out.
 2. Run `codex login` in a terminal on the computer of the server.
 3. Press **Check again**.
 
-Codex has no plan mode and no **Auto-accept edits** in RustyCrew. If your own Codex
-configuration sets other permissions than the ones you chose, the thread says "Codex runs with
+All permission modes and plan mode work with Codex, and so do its commands
+[`/compact` and `/goal`](threads.md#commands-of-codex). They need a recent version: an older one says so
+when you send the command. If your own Codex configuration sets other permissions than the ones you chose, the thread says "Codex runs with
 its own permissions".
 
 ## OpenCode, Gemini CLI and other ACP agents

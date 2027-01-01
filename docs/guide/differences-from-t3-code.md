@@ -20,6 +20,7 @@ is about the versions we compared, in December 2026.
 | Web client | Rust compiled to WebAssembly |
 | Data | Its own SQLite database. [Projects, agents and settings of T3 Code](#bring-your-setup-over) can be imported. Its conversations cannot, but past sessions of Claude Code and Codex can. |
 | Desktop window | The web view of the system |
+| Codex with **Auto-accept edits** | Commands still ask. In T3 Code they run in the sandbox of Codex without a question. |
 
 ## Not here
 
