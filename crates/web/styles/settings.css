@@ -375,6 +375,10 @@
   .srow-control .input-sm {
     width: 100%;
   }
+  /* Every answer is in sight. */
+  .srow-control .segmented {
+    flex-wrap: wrap;
+  }
 }
 .srow-plain {
   padding-block: 0.625rem;
