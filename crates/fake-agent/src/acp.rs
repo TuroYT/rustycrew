@@ -15,6 +15,8 @@
 //! - `usage`: reports token counts when a prompt ends
 //! - `swap-labels`: permission options whose names say the opposite of their kinds
 //! - `once-only`, `no-reject`: permission requests without an `allow_always`, a reject option
+//! - `copilot`: calls itself Copilot and names its modes by URL
+//! - `lost-session`: every prompt fails as Copilot does once it lost its session
 //!
 //! Two more words in a prompt act before its other keywords: `retry` shows an
 //! OpenCode-style retry notice, and `stall` retries until the client cancels.
@@ -259,11 +261,16 @@ impl Fake {
         if self.can_resume() {
             sessions["resume"] = json!({});
         }
+        let name = if self.flags.has("copilot") {
+            "Copilot"
+        } else {
+            "Fake agent"
+        };
         respond(
             id,
             json!({
                 "protocolVersion": version,
-                "agentInfo": { "name": "Fake agent", "version": env!("CARGO_PKG_VERSION") },
+                "agentInfo": { "name": name, "version": env!("CARGO_PKG_VERSION") },
                 "authMethods": [{
                     "id": "fake-login", "name": "Log in with the fake agent",
                     "description": "Run `rustycrew-fake-agent login` in the terminal",
@@ -289,7 +296,10 @@ impl Fake {
         session.save();
         let session_id = session.id.clone();
         self.session = Some(session);
-        self.choices = Choices::default();
+        self.choices = Choices {
+            url_modes: self.flags.has("copilot"),
+            ..Choices::default()
+        };
         let mut result = self.configuration();
         result["sessionId"] = session_id.into();
         respond(id, result);
@@ -377,6 +387,14 @@ impl Fake {
     fn turn(&mut self, id: &Value, params: &Value) -> Option<u8> {
         if self.flags.has("auth-prompt") {
             fail(id, -32000, "Sign in to use the fake agent.");
+            return None;
+        }
+        if self.flags.has("lost-session") {
+            fail(
+                id,
+                -32603,
+                "Session event delivery failed: session not found: x",
+            );
             return None;
         }
         let text = prompt_text(&params["prompt"]);

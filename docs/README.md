@@ -13,7 +13,7 @@ Start with [Build and first start](guide/getting-started.md).
 | Work | |
 |---|---|
 | [Threads](guide/threads.md) | Permissions, approvals, plans, the queue, going back |
-| [Agents](guide/agents.md) | Claude Code, Codex, OpenCode, Gemini CLI and others |
+| [Agents](guide/agents.md) | Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot and others |
 | [Changes and git](guide/changes-and-git.md) | Worktrees, diffs, commits, pull requests |
 | [Files, search and terminal](guide/files-search-terminal.md) | |
 | [The built-in browser](guide/browser.md) | Pages next to the conversation, shared with the agent |

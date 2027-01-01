@@ -187,7 +187,7 @@ impl World {
                     ..AgentSettings::default()
                 };
                 settings.agents.insert("fake".into(), fake);
-                for id in ["claude", "codex", "opencode", "gemini"] {
+                for id in ["claude", "codex", "opencode", "gemini", "copilot"] {
                     let off = AgentSettings {
                         enabled: false,
                         ..AgentSettings::default()

@@ -36,6 +36,8 @@ is about the versions we compared, in December 2026.
 - Themes with your own colours or CSS.
 - Dedicated support for more agents than Claude Code and Codex. Others work if they speak the
   Agent Client Protocol, with [fewer possibilities](agents.md).
+- For [GitHub Copilot](agents.md#github-copilot): its usage limits, signing in from the page, branching
+  and rewinding its own conversation, and lines for its sub-agents.
 - Projects made of several repositories.
 
 If you miss one, look in the [issues](https://github.com/TuroYT/rustycrew/issues) and open one if

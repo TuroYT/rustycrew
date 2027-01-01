@@ -8,12 +8,16 @@ pub const MODELS: [(&str, &str); 2] = [("large", "Fake Large"), ("small", "Fake 
 pub const EFFORTS: [&str; 4] = ["low", "medium", "high", "default"];
 pub const MODES: [(&str, &str); 2] = [("build", "Build"), ("plan", "Plan")];
 
+const MODE_URL: &str = "https://agentclientprotocol.com/protocol/session-modes#";
+
 /// The values in force.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choices {
     pub model: String,
     pub effort: String,
     pub mode: String,
+    /// Modes are named by URL on the wire, as GitHub Copilot does.
+    pub url_modes: bool,
 }
 
 impl Default for Choices {
@@ -22,6 +26,7 @@ impl Default for Choices {
             model: "large".to_owned(),
             effort: "default".to_owned(),
             mode: "build".to_owned(),
+            url_modes: false,
         }
     }
 }
@@ -41,7 +46,7 @@ impl Choices {
             .collect();
         let modes: Vec<Value> = MODES
             .iter()
-            .map(|(id, name)| json!({ "value": id, "name": name }))
+            .map(|(id, name)| json!({ "value": self.mode_id(id), "name": name }))
             .collect();
         let mut options = vec![json!({
             "id": "model", "name": "Model", "category": "model", "type": "select",
@@ -57,7 +62,7 @@ impl Choices {
         }
         options.push(json!({
             "id": "mode", "name": "Session Mode", "category": "mode", "type": "select",
-            "currentValue": self.mode, "options": modes,
+            "currentValue": self.mode_id(&self.mode), "options": modes,
         }));
         // Options of other types are not for the client to understand.
         options.push(json!({
@@ -82,6 +87,14 @@ impl Choices {
         json!({ "currentModeId": self.mode, "availableModes": available })
     }
 
+    fn mode_id(&self, mode: &str) -> String {
+        if !self.url_modes {
+            return mode.to_owned();
+        }
+        let name = if mode == "build" { "agent" } else { mode };
+        format!("{MODE_URL}{name}")
+    }
+
     /// Sets one option by its id. Errors are what an agent would say.
     pub fn set(&mut self, id: &str, value: &Value) -> Result<(), String> {
         let text = value.as_str().unwrap_or_default();
@@ -94,11 +107,14 @@ impl Choices {
                 self.effort = text.to_owned();
                 Ok(())
             }
-            "mode" if MODES.iter().any(|(mode, _)| *mode == text) => {
-                self.mode = text.to_owned();
-                Ok(())
-            }
-            "model" | "effort" | "mode" => Err(format!("{text:?} is not a value of {id}")),
+            "mode" => match MODES.iter().find(|(mode, _)| self.mode_id(mode) == text) {
+                Some((mode, _)) => {
+                    self.mode = (*mode).to_owned();
+                    Ok(())
+                }
+                None => Err(format!("{text:?} is not a value of {id}")),
+            },
+            "model" | "effort" => Err(format!("{text:?} is not a value of {id}")),
             _ => Err(format!("there is no option {id}")),
         }
     }

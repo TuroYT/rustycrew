@@ -50,7 +50,7 @@ pub fn id_of<'a>(found: &'a [Found], instance: &str) -> Option<&'a AgentId> {
 }
 
 /// The kinds that both programs know: the driver in T3 Code, the agent here, its program, its name.
-const KINDS: [(&str, &str, Driver, &str, &str); 3] = [
+const KINDS: [(&str, &str, Driver, &str, &str); 4] = [
     (
         "claudeAgent",
         "claude",
@@ -60,6 +60,13 @@ const KINDS: [(&str, &str, Driver, &str, &str); 3] = [
     ),
     ("codex", "codex", Driver::Codex, "codex", "Codex"),
     ("opencode", "opencode", Driver::Acp, "opencode", "OpenCode"),
+    (
+        "githubCopilot",
+        "copilot",
+        Driver::Acp,
+        "copilot",
+        "GitHub Copilot",
+    ),
 ];
 
 /// Every instance of T3 Code. The three that exist without being set up are listed too, so that
@@ -182,9 +189,14 @@ fn setup(instance: &str, entry: &Value, driver: &str, home: &Path) -> Result<Set
         None if driver.is_empty() => return Err("Its entry has no driver.".into()),
         None => return Err(format!("RustyCrew has no agent of the kind {driver}.")),
     }
-    // A new agent of the OpenCode kind gets nothing from RustyCrew but what is written here.
-    if driver == "opencode" && !setup.built_in {
-        setup.args.insert(0, "acp".into());
+    // A new agent of one of these kinds gets nothing from RustyCrew but what is written here.
+    let acp = match driver {
+        "opencode" => Some("acp"),
+        "githubCopilot" => Some("--acp"),
+        _ => None,
+    };
+    if let Some(argument) = acp.filter(|_| !setup.built_in) {
+        setup.args.insert(0, argument.into());
     }
     if of("serverUrl").is_some() {
         setup

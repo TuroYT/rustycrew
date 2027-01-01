@@ -28,6 +28,7 @@ enum Family {
     Codex,
     OpenCode,
     Gemini,
+    Copilot,
 }
 
 impl Family {
@@ -37,6 +38,7 @@ impl Family {
             ("codex", _) | (_, Driver::Codex) => Some(Self::Codex),
             ("opencode", _) => Some(Self::OpenCode),
             ("gemini", _) => Some(Self::Gemini),
+            ("copilot", _) => Some(Self::Copilot),
             _ => None,
         }
     }
@@ -51,13 +53,24 @@ impl Family {
                 &[".claude/skills"],
             ),
             Self::Gemini => (&[".gemini/skills"], &[".agents/skills"]),
+            // Its folders differ between a project and the home: `.github` is project only.
+            Self::Copilot => (&[], &[".claude/skills", ".agents/skills"]),
         };
         let mut folders = Vec::new();
+        if self == Self::Copilot {
+            folders.push((project.join(".github/skills"), SkillSource::Project));
+        }
         for relative in own.iter().chain(shared) {
             folders.push((project.join(relative), SkillSource::Project));
         }
-        for relative in own.iter().chain(shared) {
-            folders.push((home.join(relative), SkillSource::Personal));
+        if self == Self::Copilot {
+            for relative in [".copilot/skills", ".agents/skills"] {
+                folders.push((home.join(relative), SkillSource::Personal));
+            }
+        } else {
+            for relative in own.iter().chain(shared) {
+                folders.push((home.join(relative), SkillSource::Personal));
+            }
         }
         if self == Self::OpenCode {
             folders.push((home.join(".config/opencode/skill"), SkillSource::Personal));
@@ -353,6 +366,21 @@ mod tests {
         let codex = for_agent(&"codex".into(), Family::Codex, &home, &project);
         assert_eq!(codex.len(), 1);
         assert_eq!(codex[0].source, SkillSource::System);
+    }
+
+    #[test]
+    fn copilot_reads_its_own_folders_and_the_shared_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, project) = (dir.path().join("home"), dir.path().join("project"));
+        skill(&project.join(".github/skills"), "a", "---\nname: a\n---\n");
+        skill(&home.join(".copilot/skills"), "b", "---\nname: b\n---\n");
+        skill(&home.join(".agents/skills"), "c", "---\nname: c\n---\n");
+        skill(&home.join(".claude/skills"), "d", "---\nname: d\n---\n");
+        let project = canonicalize(&project).unwrap();
+        let found = for_agent(&"copilot".into(), Family::Copilot, &home, &project);
+        let names: Vec<_> = found.iter().map(|skill| skill.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "c"]);
+        assert_eq!(Family::of("copilot", Driver::Acp), Some(Family::Copilot));
     }
 
     #[test]

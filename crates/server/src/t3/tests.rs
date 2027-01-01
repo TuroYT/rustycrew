@@ -430,6 +430,27 @@ fn what_an_agent_has_anyway_is_no_change() {
 }
 
 #[test]
+fn copilot_keeps_its_name_and_a_second_one_speaks_acp() {
+    let theirs = Theirs::new();
+    let copilot =
+        |binary: &str| json!({"driver": "githubCopilot", "config": {"binaryPath": binary}});
+    theirs.put(
+        "settings.json",
+        json!({"providerInstances": {"githubCopilot": copilot("copilot"),
+            "copilot": copilot("/opt/copilot")}}),
+    );
+    let (next, _) = settings(&Settings::default(), &theirs.read(), Pick::All);
+    assert!(
+        !next.agents.contains_key(&AgentId::new("copilot")),
+        "the built-in one"
+    );
+    let second = &next.agents[&AgentId::new("copilot-t3")];
+    assert_eq!(second.driver, Some(Driver::Acp));
+    assert_eq!(second.command, "/opt/copilot");
+    assert_eq!(second.args, ["--acp"]);
+}
+
+#[test]
 fn worktrees_are_not_projects() {
     let theirs = Theirs::new();
     let own = theirs.path().join("worktrees/app/one");

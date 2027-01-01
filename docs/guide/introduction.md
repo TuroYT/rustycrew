@@ -42,7 +42,7 @@ Closing the page does not stop an agent. Stopping the server does.
 | Turn | Your message and all the work the agent does until it stops. |
 | Checkout | The project folder itself, with the branch that is checked out there. |
 | Worktree | A second folder of the same git repository, with a branch of its own. A thread can have one. |
-| Provider | The name of an agent in the settings: Claude Code, Codex, OpenCode, Gemini CLI, or one you add. |
+| Provider | The name of an agent in the settings: Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot, or one you add. |
 | Device | A browser, a phone or a window that was paired with the server. |
 
 ## Where to go next

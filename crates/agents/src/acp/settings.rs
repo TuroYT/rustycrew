@@ -72,6 +72,9 @@ pub(super) struct Settings {
     mode: Option<Setting>,
     /// The levels the effort option had when it last existed.
     efforts: Vec<EffortInfo>,
+    /// The model the agent reports may not be the one it runs, so a chosen one is sent even
+    /// when both read the same.
+    pub confirm_model: bool,
 }
 
 /// What the agent started with: what "no choice" means.
@@ -270,7 +273,8 @@ impl Settings {
                 }
                 continue;
             };
-            if setting.current == target {
+            let unsure = explicit && kind == Kind::Model && self.confirm_model;
+            if setting.current == target && !unsure {
                 continue;
             }
             if !setting.choices.iter().any(|choice| choice.value == target) {
@@ -316,7 +320,11 @@ impl Settings {
         let plan = mode
             .choices
             .iter()
-            .find(|choice| choice.value.eq_ignore_ascii_case("plan"))?;
+            // GitHub Copilot names its modes by URL: `…/session-modes#plan`.
+            .find(|choice| {
+                let name = choice.value.rsplit('#').next().unwrap_or_default();
+                name.eq_ignore_ascii_case("plan")
+            })?;
         Some(plan.value.clone())
     }
 }
@@ -599,6 +607,37 @@ mod tests {
         let (found, _, _) = change(&settings, &wanted, &settings.initial());
         let found = found.unwrap();
         assert_eq!((found.kind, found.value.as_str()), (Kind::Mode, "Plan"));
+    }
+
+    #[test]
+    fn a_plan_mode_named_by_url_is_found() {
+        let plan_of = |value: &str| {
+            Settings::from_session(&json!({ "modes": {
+                "currentModeId": "a",
+                "availableModes": [{ "id": "a" }, { "id": value }],
+            } }))
+            .plan_value()
+        };
+        let url = "https://agentclientprotocol.com/protocol/session-modes#plan";
+        assert_eq!(plan_of(url).as_deref(), Some(url));
+        assert_eq!(plan_of("x#PLAN").as_deref(), Some("x#PLAN"));
+        assert_eq!(plan_of("x#planner"), None);
+        assert_eq!(plan_of("plan#"), None);
+        assert_eq!(plan_of("#"), None);
+    }
+
+    #[test]
+    fn an_unconfirmed_model_is_sent_once_even_when_reported() {
+        let mut settings = settings("large", false);
+        settings.confirm_model = true;
+        let initial = settings.initial();
+        assert!(change(&settings, &Wanted::default(), &initial).0.is_none());
+        let wanted = Wanted::new(Some("large".into()), None, false);
+        let (mut tried, mut notes) = (Vec::new(), Vec::new());
+        let sent = settings.next_change(&wanted, &initial, &mut tried, &mut notes);
+        assert_eq!(sent.unwrap().value, "large");
+        let again = settings.next_change(&wanted, &initial, &mut tried, &mut notes);
+        assert!(again.is_none());
     }
 
     #[test]

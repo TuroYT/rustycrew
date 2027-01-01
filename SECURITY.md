@@ -58,7 +58,7 @@ server, so the question is who can reach that power, and what else leaks. These 
 - A prompt injection in a repository, a web page or an issue that makes an agent do
   something. Report that to the agent's vendor. Report to us when RustyCrew's own
   checks are bypassed.
-- Problems in Claude Code, Codex, OpenCode, Gemini CLI or any other agent, or in `git` or `gh`.
+- Problems in Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot or any other agent, or in `git` or `gh`.
 - Reports that only show a missing header or a version number, with no way to use it.
 
 If you are not sure, report it privately. It is better to ask than to leave a hole open.

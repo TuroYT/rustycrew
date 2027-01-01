@@ -6,6 +6,11 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- GitHub Copilot is listed with the other agents, through `copilot --acp`. It needs Copilot CLI
+  installed and signed in. Tried with the fake agent only, not with the real program yet.
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

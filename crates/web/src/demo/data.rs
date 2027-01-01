@@ -146,6 +146,20 @@ fn agents() -> Vec<AgentInfo> {
             },
         },
         AgentInfo {
+            id: "copilot".into(),
+            name: "GitHub Copilot".into(),
+            driver: Driver::Acp,
+            status: AgentStatus::SignedOut {
+                hint: "Run `copilot login` in a terminal on the machine that runs RustyCrew."
+                    .into(),
+            },
+            version: None,
+            models: Vec::new(),
+            default_model: None,
+            commands: Vec::new(),
+            capabilities: Capabilities::default(),
+        },
+        AgentInfo {
             id: "opencode".into(),
             name: "OpenCode".into(),
             driver: Driver::Acp,

@@ -48,7 +48,7 @@ for iOS, and support of its own for more agents.
 ## What it does
 
 - Projects and threads, with approvals, questions, plans and a message queue.
-- Claude Code, Codex, OpenCode, Gemini CLI, and any other agent that speaks the
+- Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot, and any other agent that speaks the
   [Agent Client Protocol](https://agentclientprotocol.com). You install and sign in to the
   agents yourself.
 - One git worktree per thread if you want it, a diff for each turn, and revert.

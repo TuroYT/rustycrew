@@ -309,6 +309,12 @@ impl Machine {
         }
     }
 
+    /// For what only GitHub Copilot does. It calls itself "Copilot".
+    fn is_copilot(&self) -> bool {
+        let says = |name: &str| name.to_ascii_lowercase().contains("copilot");
+        says(&self.name) || self.agent.as_ref().is_some_and(|agent| says(&agent.name))
+    }
+
     fn name(&self) -> String {
         match &self.agent {
             Some(agent) => agent.name.clone(),
@@ -552,6 +558,8 @@ impl Machine {
     fn begin_session(&mut self, session: String, reply: &Value) {
         self.start_by = None;
         self.settings = Settings::from_session(reply);
+        // `session/new` names a default of its own, not the model Copilot is set to.
+        self.settings.confirm_model = self.is_copilot();
         if self.initial.is_none() {
             self.initial = Some(self.settings.initial());
         }
