@@ -269,7 +269,9 @@ async fn sides_go_with_their_thread_and_its_worktree() {
 async fn deleting_a_side_leaves_its_thread() {
     let world = World::new().await;
     let id = world.start("first").await;
-    let before = world.settled(&id).await;
+    world.settled(&id).await;
+    // The agent tells how full its context is once the turn has ended.
+    let before = world.until(&id, |view| view.thread.context.is_some()).await;
     let side = world.side(&id, Some("hello")).await.unwrap().id;
     world.delete(&side, false).await.unwrap();
     assert_eq!(world.stored(&side).await, None);

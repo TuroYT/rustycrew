@@ -14,6 +14,13 @@ use rustycrew_proto::rpc::*;
 use serde_json::json;
 use std::{fs, path::Path};
 
+/// The home of the person. An account folder has to be absolute, which takes a drive on Windows.
+const HOME: &str = if cfg!(windows) {
+    r"C:\Users\ada"
+} else {
+    "/home/ada"
+};
+
 /// A folder of T3 Code. Projects are `(id, title, folder, others)`.
 struct Theirs {
     dir: tempfile::TempDir,
@@ -76,7 +83,7 @@ impl Theirs {
     }
 
     fn read(&self) -> Profile {
-        read(self.path(), Path::new("/home/ada")).unwrap()
+        read(self.path(), Path::new(HOME)).unwrap()
     }
 }
 
@@ -168,7 +175,7 @@ fn a_whole_setup_is_previewed() {
     };
     assert_eq!(told(work, "Program").as_deref(), Some("claude"));
     let config = told(work, "CLAUDE_CONFIG_DIR").unwrap();
-    assert_eq!(Path::new(&config), Path::new("/home/ada/.claude-work"));
+    assert_eq!(Path::new(&config), Path::new(HOME).join(".claude-work"));
     assert_eq!(told(work, "PLAIN").as_deref(), Some("value not shown"));
     assert_eq!(told(work, "Models added").as_deref(), Some("m1, m2"));
     assert!(work.notes[0].contains("ANTHROPIC_KEY, OTHER_KEY"));
@@ -289,7 +296,7 @@ fn what_is_absent_is_never_filled_in() {
 #[test]
 fn a_folder_without_data_and_files_that_are_broken() {
     let theirs = Theirs::new();
-    let error = read(theirs.path(), Path::new("/home/ada")).unwrap_err();
+    let error = read(theirs.path(), Path::new(HOME)).unwrap_err();
     assert_eq!(error.code, ErrorCode::NotFound);
     assert!(read(&theirs.path().join("none"), Path::new("/")).is_err());
 
