@@ -78,6 +78,12 @@ fn sample(call: &str, thread: &Thread, project: &Project) -> Value {
         "PrCreate" => {
             json!({ "thread_id": t, "text": { "title": "x", "body": "" }, "draft": true })
         }
+        "PrMerge" => {
+            json!({ "thread_id": t, "number": 1, "method": "squash", "head": "x" })
+        }
+        "PrReviewAdd" => json!({
+            "thread_id": t, "number": 1, "verdict": "approve", "body": "", "head": "x",
+        }),
         "PrSearch" => json!({ "project_id": p, "query": "", "limit": 1 }),
         "GitCancel" => json!({ "target": { "type": "thread", "thread_id": t } }),
         "FilesList" | "FileRead" => json!({ "thread_id": t, "path": "README.md" }),

@@ -19,4 +19,5 @@ crew/
 docs
 npx
 https://example.com/mcp
+coderabbitai
 mod+shift+k
