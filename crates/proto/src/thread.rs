@@ -304,9 +304,11 @@ impl Thread {
         settings.watch_pull_requests && self.creator().is_none()
     }
 
-    /// Whether failed checks and reviews of the pull request start a turn here.
+    /// Whether failed checks and reviews of the pull request start a turn here. Never in a side
+    /// conversation: its thread is the one that works on it.
     pub fn watches_pull_request(&self, settings: &Settings) -> bool {
-        (settings.wake_on_checks || settings.wake_on_reviews)
+        !self.is_side()
+            && (settings.wake_on_checks || settings.wake_on_reviews)
             && self
                 .watch_pull_request
                 .unwrap_or_else(|| self.watches_by_default(settings))
@@ -505,6 +507,13 @@ mod tests {
         assert!(!thread.watches_pull_request(&settings));
         thread.watch_pull_request = Some(true);
         assert!(thread.watches_pull_request(&settings));
+        // A side conversation is not for work, whatever was chosen.
+        let origin = thread.origin.replace(ThreadOrigin {
+            kind: OriginKind::Side,
+            thread_id: Some("lead".into()),
+        });
+        assert!(!thread.watches_pull_request(&settings));
+        thread.origin = origin;
         // With nothing left to be told about, nobody is woken.
         settings.wake_on_checks = false;
         assert!(thread.watches_pull_request(&settings));

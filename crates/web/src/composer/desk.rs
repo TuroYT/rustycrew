@@ -284,6 +284,13 @@ impl Desk {
         let alone =
             self.files.with_untracked(Vec::is_empty) && self.comments.with_untracked(Vec::is_empty);
         let command = AppCommand::parse(&typed);
+        // A question asked beside the thread is a message too: its keys are asked about first.
+        let this = *self;
+        if matches!(command, Some(AppCommand::Side(_)))
+            && self.guard.stops(move || this.submit(which, after))
+        {
+            return;
+        }
         if let Some(AppCommand::Side(ask)) = command.as_ref().filter(|_| !alone) {
             self.ask_beside(ask.text.clone(), which, after);
             return;
@@ -297,7 +304,6 @@ impl Desk {
         if !self.gate.get_untracked().can_send {
             return;
         }
-        let this = *self;
         if self.guard.stops(move || this.submit(which, after)) {
             return;
         }

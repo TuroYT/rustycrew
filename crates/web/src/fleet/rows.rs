@@ -49,6 +49,13 @@ impl Glimpse {
         if thread.archived_at.is_some() {
             return None;
         }
+        let label = Label::of(thread)
+            .filter(|_| live)
+            .map(|label| (label, since(thread)));
+        // A side conversation is found in its thread, but what waits for the user always shows.
+        if thread.is_side() && !label.is_some_and(|(label, _)| label.needs_user()) {
+            return None;
+        }
         let settled = thread.settled_at.is_some();
         Some(Self {
             id: thread.id.clone(),
@@ -64,9 +71,7 @@ impl Glimpse {
             sent: thread.last_user_message_at.unwrap_or(thread.created_at),
             settled,
             listed: !settled && !thread.is_snoozed() && thread.parent().is_none(),
-            label: Label::of(thread)
-                .filter(|_| live)
-                .map(|label| (label, since(thread))),
+            label,
         })
     }
 
@@ -310,6 +315,20 @@ mod tests {
             assert!(merge(&machines).is_empty());
             assert_eq!(search("login", &machines, &BTreeMap::new()).len(), 1);
         }
+    }
+
+    #[test]
+    fn a_side_conversation_only_shows_while_it_waits_for_the_user() {
+        let mut side = thread("s", "p");
+        side.origin = Some(ThreadOrigin {
+            kind: OriginKind::Side,
+            thread_id: Some("a".into()),
+        });
+        assert_eq!(Glimpse::of(&side, None, true), None);
+        side.status = ThreadStatus::NeedsApproval;
+        assert_eq!(Glimpse::of(&side, None, false), None);
+        let waits = Glimpse::of(&side, None, true).unwrap();
+        assert_eq!(merge(&[machine("desk", vec![waits])]).len(), 1);
     }
 
     #[test]
