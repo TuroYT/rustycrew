@@ -6,8 +6,8 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
-Not tried yet: the list of all machines in a real browser, with real machines.
-Not tried yet: the app for iPhone and iPad on a real device, with a real machine, a camera or Face ID.
+Not tried yet: the list of all machines in a real browser, with real machines; the app for iPhone and
+iPad on a real device, with a real machine, a camera or Face ID.
 
 ### Added
 

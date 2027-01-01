@@ -471,7 +471,13 @@ mod tests {
         skill(&home.join(".agents/skills"), "c", "---\nname: c\n---\n");
         skill(&home.join(".claude/skills"), "d", "---\nname: d\n---\n");
         let project = canonicalize(&project).unwrap();
-        let found = for_agent(&"copilot".into(), Family::Copilot, &home, None, Some(&project));
+        let found = for_agent(
+            &"copilot".into(),
+            Family::Copilot,
+            &home,
+            None,
+            Some(&project),
+        );
         let names: Vec<_> = found.iter().map(|skill| skill.name.as_str()).collect();
         assert_eq!(names, ["a", "b", "c"]);
         assert_eq!(Family::of("copilot", Driver::Acp), Some(Family::Copilot));

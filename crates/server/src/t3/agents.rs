@@ -69,7 +69,7 @@ const KINDS: [(&str, &str, Driver, &str, &str); 4] = [
     ),
 ];
 
-/// Every instance of T3 Code. The three that exist without being set up are listed too, so that
+/// Every instance of T3 Code. Those that exist without being set up are listed too, so that
 /// models can name them.
 pub fn found(profile: &Profile) -> Vec<Found> {
     let object = |key: &str| profile.settings.get(key).and_then(Value::as_object);
