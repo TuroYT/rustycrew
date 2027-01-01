@@ -22,7 +22,7 @@ fn named(launch: &Launch) -> Option<&str> {
 
 /// Writes out the `~` of each new folder and refuses one that cannot hold an account of its own.
 /// Returns the new folders, for [`create`].
-pub(super) fn settle(settings: &mut Settings, stored: &Settings) -> Reply<Vec<PathBuf>> {
+pub(crate) fn settle(settings: &mut Settings, stored: &Settings) -> Reply<Vec<PathBuf>> {
     let before = catalog::described(stored);
     let is_new = |id: &AgentId, launch: &Launch| {
         let old = before.iter().find(|(known, _)| known == id);

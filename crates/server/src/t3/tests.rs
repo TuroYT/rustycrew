@@ -246,6 +246,35 @@ fn a_whole_setup_is_previewed() {
     }
 }
 
+#[tokio::test]
+async fn two_accounts_in_one_folder_do_not_stop_the_rest() {
+    let world = World::new().await;
+    let theirs = Theirs::new();
+    let folder = theirs.folder("account");
+    let claude = |home: &str| json!({ "driver": "claudeAgent", "config": { "homePath": home } });
+    theirs.put(
+        "settings.json",
+        json!({
+            "branchNamePrefix": "ada",
+            "defaultModelSelection": { "instanceId": "two", "model": "m" },
+            "providerInstances": { "one": claude(&folder), "two": claude(&folder) },
+        }),
+    );
+    let plan = plan_of(&theirs);
+    assert_eq!(find_line(&plan, "agent:one").state, ImportState::New);
+    let two = find_line(&plan, "agent:two");
+    assert_eq!(two.state, ImportState::Blocked);
+    assert!(two.notes[0].contains("already belongs to"), "{two:?}");
+
+    let stored = world.app.store.settings().await.unwrap();
+    let (next, _) = settings(&stored, &theirs.read(), Pick::All);
+    assert!(!next.agents.contains_key(&AgentId::new("two")));
+    assert_ne!(next.default_config.agent.as_str(), "two");
+    let saved = world.save(next).await.unwrap();
+    assert!(saved.agents.contains_key(&AgentId::new("one")));
+    assert!(saved.branch_prefix.starts_with("ada"));
+}
+
 #[test]
 fn what_is_absent_is_never_filled_in() {
     let theirs = Theirs::new();

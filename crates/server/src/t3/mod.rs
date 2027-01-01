@@ -76,8 +76,8 @@ pub fn settings(
 ) -> (Settings, Vec<ImportGroup>) {
     let mut next = stored.clone();
     next.migrate_keybindings();
-    let found = agents::found(profile);
-    let agents = agents::apply(stored, &mut next, &found, pick);
+    let mut found = agents::found(profile);
+    let agents = agents::apply(stored, &mut next, &mut found, pick);
     let mut lines = rows::apply(stored, &mut next, profile, &found, pick);
     lines.extend(prefs::lines(profile));
     let shortcuts = shortcuts::apply(&mut next, &profile.shortcuts, pick);

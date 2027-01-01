@@ -1,6 +1,6 @@
 //! One function per [`Call`], grouped by subject.
 
-mod accounts;
+pub(crate) mod accounts;
 mod addresses;
 mod agent_setup;
 mod agent_tools;
