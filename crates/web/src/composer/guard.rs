@@ -205,8 +205,8 @@ fn ask(
             t!("Sent as it is, it stays in the conversation, for the agent, its provider and all your devices. Secured, it goes to a private file on the machine for 24 hours, and the message gives the agent the path of that file.", "Envoyée telle quelle, elle reste dans la conversation, pour l’agent, son fournisseur et tous vos appareils. Mise à l’abri, elle va pour 24 heures dans un fichier privé de la machine, et le message donne à l’agent le chemin de ce fichier."),
         ),
         vec![
-            Choice::primary(t!("Secure and send", "Mettre à l’abri et envoyer"), secure),
             Choice::secondary(t!("Send as is", "Envoyer telle quelle"), as_is),
+            Choice::primary(t!("Secure and send", "Mettre à l’abri et envoyer"), secure),
         ],
     );
 }

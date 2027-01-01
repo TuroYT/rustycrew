@@ -133,7 +133,7 @@ pub fn PdfView(folders: Folders, path: String, explorer: RwSignal<bool>) -> impl
                             disabled=Signal::derive(move || zoom.get() <= ZOOMS[0])
                             on:click=move |_| zoom.update(|zoom| *zoom = zoomed(*zoom, -1))
                         />
-                        <span>{move || format!("{} %", zoom.get())}</span>
+                        <span>{move || tf!("{}%", "{} %", zoom.get())}</span>
                         <IconButton
                             icon=Icon::Plus label={t!("Zoom in", "Agrandir")}
                             disabled=Signal::derive(move || zoom.get() >= ZOOMS[ZOOMS.len() - 1])

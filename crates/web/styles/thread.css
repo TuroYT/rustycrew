@@ -1191,6 +1191,10 @@ button.read-path:hover {
 .approval-asked > .field {
   width: min(100%, 28rem);
 }
+/* The card has the colour of a field. */
+.approval-asked .input {
+  background: var(--background);
+}
 .secret-label,
 .secret-pasted {
   display: flex;

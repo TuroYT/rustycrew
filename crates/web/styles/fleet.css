@@ -108,6 +108,22 @@
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
 }
+/* In the sidebar the title has the line for itself, as in the list of this machine. */
+.sidebar .fleet-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0 0.5rem;
+  align-content: center;
+}
+.sidebar .fleet-row > .mark {
+  grid-row: 1 / 3;
+}
+.sidebar .fleet-row > .result-text {
+  display: contents;
+}
+.sidebar .fleet-row .row-title {
+  grid-column: 2 / 4;
+}
 .fleet-row:hover {
   background: var(--sidebar-row-hover);
 }

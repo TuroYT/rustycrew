@@ -317,7 +317,7 @@ impl View {
             let prefix = if self.app.commands.is_mac() {
                 "⌘"
             } else {
-                "Ctrl+Shift+"
+                t!("Ctrl+Shift+", "Ctrl+Maj+")
             };
             Some(format!("{prefix}{key}"))
         };

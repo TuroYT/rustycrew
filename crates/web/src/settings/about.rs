@@ -11,7 +11,7 @@ use rustycrew_proto::{Access, PROTOCOL_VERSION};
 fn access_label(access: Access) -> &'static str {
     match access {
         Access::Full => t!("Full access", "Accès complet"),
-        Access::ReadOnly => "Read-only",
+        Access::ReadOnly => t!("Read-only", "Lecture seule"),
     }
 }
 
@@ -100,7 +100,7 @@ pub fn About() -> impl IntoView {
         <p class="note">
             {move || data_folder(app.shell.is_on_windows())}
         </p>
-        <div>
+        <div class="about-copy">
             <Button
                 icon=Icon::Copy disabled=Signal::derive(move || report_text().is_none())
                 on:click=move |_| {

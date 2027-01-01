@@ -108,7 +108,7 @@ fn kind_label(kind: DeviceKind) -> &'static str {
 fn access_label(access: Access) -> &'static str {
     match access {
         Access::Full => t!("Full access", "Accès complet"),
-        Access::ReadOnly => "Read-only",
+        Access::ReadOnly => t!("Read-only", "Lecture seule"),
     }
 }
 
