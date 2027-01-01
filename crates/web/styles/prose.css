@@ -307,3 +307,20 @@
   padding: 0.5rem 0.875rem 0.75rem;
   font-family: var(--font-sans);
 }
+
+/* A picture of the workspace in a reply. */
+.prose .pictures {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: var(--radius-lg);
+}
+.prose .pictures-1,
+.prose .pictures-1 img {
+  max-height: 24rem;
+}
+.prose-picture-wait {
+  display: flex;
+  align-items: center;
+  height: 12rem;
+  color: var(--muted-foreground);
+}
