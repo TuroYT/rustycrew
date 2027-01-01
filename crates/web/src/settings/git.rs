@@ -1,7 +1,7 @@
 //! Settings: git.
 
 use super::config::{agent_options, model_options};
-use super::controls::{Block, Row, Server, TextRow, Words, locked};
+use super::controls::{Block, Row, Server, SwitchRow, TextRow, Words, locked};
 use super::index;
 use super::save::{Status, use_saver};
 use crate::app::use_app;
@@ -98,6 +98,20 @@ pub fn SourceControl() -> impl IntoView {
             <TextRow
                 words=&index::GIT_INSTRUCTIONS lines=5
                 binding=Server::new(|s| s.commit_instructions.clone(), |s, v| s.commit_instructions = v)
+            />
+        </Block>
+        <Block title={t!("Pull requests", "Pull requests")}>
+            <SwitchRow
+                entry=&index::WATCH_PULL_REQUESTS
+                binding=Server::new(|s| s.watch_pull_requests, |s, v| s.watch_pull_requests = v)
+            />
+            <SwitchRow
+                entry=&index::WAKE_ON_CHECKS
+                binding=Server::new(|s| s.wake_on_checks, |s, v| s.wake_on_checks = v)
+            />
+            <SwitchRow
+                entry=&index::WAKE_ON_REVIEWS
+                binding=Server::new(|s| s.wake_on_reviews, |s, v| s.wake_on_reviews = v)
             />
         </Block>
     }

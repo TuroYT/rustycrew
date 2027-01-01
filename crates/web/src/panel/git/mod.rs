@@ -2,6 +2,7 @@
 //! the dialogs these open, and the pull request in the right panel.
 //! Styles: `styles/git.css`.
 
+mod act;
 mod actions;
 mod checks;
 mod comments;
@@ -12,6 +13,7 @@ mod pull_request;
 mod request;
 mod work;
 
+pub use act::fork_warning;
 pub use actions::{ChangesRow, GitActions};
 pub use pull_request::PullRequestPanel;
 

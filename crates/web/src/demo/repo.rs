@@ -443,6 +443,25 @@ pub fn pull_request_detail(now: Millis, pr: PullRequest) -> PrDetail {
         additions: 214,
         deletions: 12,
         truncated: false,
+        head_sha: "9f3a9c0d1e2b4a5f60718293a4b5c6d7e8f90a1b".into(),
+        merge_methods: vec![MergeMethod::Squash, MergeMethod::Merge, MergeMethod::Rebase],
+        own: false,
+        from_fork: false,
+    }
+}
+
+/// What the person of the demo says on a pull request.
+pub fn said(now: Millis, body: String, verdict: ReviewDecision) -> PrComment {
+    PrComment {
+        author: "you".into(),
+        bot: false,
+        body,
+        created_at: now,
+        url: None,
+        settled: false,
+        verdict,
+        place: None,
+        replies: Vec::new(),
     }
 }
 
@@ -455,6 +474,7 @@ pub fn pull_requests(now: Millis, query: &str) -> Vec<PrSummary> {
         head: format!("crew/{number}"),
         author: author.into(),
         updated_at: Some(now - age),
+        from_fork: author == "grace",
     };
     let query = query.trim_start_matches('#').to_lowercase();
     let mut found = vec![

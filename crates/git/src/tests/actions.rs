@@ -1,0 +1,217 @@
+//! What a person does to a pull request, against a stand-in for `gh`.
+
+use super::github::{on_github, with_gh};
+use super::*;
+
+const HEAD: &str = "0123456789abcdef";
+
+/// `gh` that knows pull request 7 in this state and keeps what it is sent in `sent`.
+async fn github(sandbox: &Sandbox, state: &str, draft: bool, answer: &str) -> Repo {
+    on_github(sandbox);
+    let sent = sandbox.outside("sent");
+    let view = format!(
+        r#"{{"number":7,"url":"https://github.com/a/b/pull/7","state":"{state}","isDraft":{draft},"headRefOid":"{HEAD}"}}"#
+    );
+    with_gh(
+        sandbox,
+        &format!(
+            "if [ \"$1\" = pr ]; then echo '{view}'; exit; fi\ncat > '{}'\n{answer}",
+            sent.display()
+        ),
+    )
+    .await
+}
+
+const MERGED: &str = r#"echo '{"merged":true}'"#;
+
+fn log(sandbox: &Sandbox) -> String {
+    fs::read_to_string(sandbox.outside("log")).unwrap_or_default()
+}
+
+fn sent(sandbox: &Sandbox) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(sandbox.outside("sent")).unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn a_merge_names_the_commit_and_leaves_the_branches() {
+    let sandbox = Sandbox::new();
+    let repo = github(&sandbox, "OPEN", false, MERGED).await;
+    let before = sandbox.state();
+    repo.pull_request_merge(7, MergeMethod::Squash, HEAD)
+        .await
+        .unwrap();
+    assert_eq!(
+        sent(&sandbox),
+        serde_json::json!({ "merge_method": "squash", "sha": HEAD })
+    );
+    let log = log(&sandbox);
+    let asked = "api|--method|PUT|--hostname|github.com|repos/a/b/pulls/7/merge|--input|-|";
+    assert!(log.ends_with(asked), "{log}");
+    assert_eq!(sandbox.state(), before);
+}
+
+#[tokio::test]
+async fn a_merge_that_makes_no_sense_never_reaches_github() {
+    for (state, draft, head, why) in [
+        ("MERGED", false, HEAD, "already merged"),
+        ("CLOSED", false, HEAD, "closed"),
+        ("OPEN", true, HEAD, "draft"),
+        ("OPEN", false, "older", "New commits"),
+        ("OPEN", false, "", "New commits"),
+    ] {
+        let sandbox = Sandbox::new();
+        let repo = github(&sandbox, state, draft, MERGED).await;
+        let result = repo.pull_request_merge(7, MergeMethod::Merge, head).await;
+        assert!(refused(result).contains(why), "{state} {head}");
+        assert!(!sandbox.outside("sent").exists(), "{state} {head}");
+    }
+    let sandbox = Sandbox::new();
+    let repo = github(&sandbox, "OPEN", false, MERGED).await;
+    let unknown = repo.pull_request_merge(7, MergeMethod::Unknown, HEAD).await;
+    assert!(refused(unknown).contains("how to merge"));
+    assert_eq!(log(&sandbox), "");
+}
+
+#[tokio::test]
+async fn what_github_refuses_is_told_as_it_is() {
+    let sandbox = Sandbox::new();
+    let refusal = "echo 'gh: Pull Request is not mergeable (HTTP 405)' >&2; exit 1";
+    let repo = github(&sandbox, "OPEN", false, refusal).await;
+    let error = repo.pull_request_merge(7, MergeMethod::Merge, HEAD).await;
+    assert!(error.unwrap_err().to_string().contains("not mergeable"));
+    let sandbox = Sandbox::new();
+    let repo = github(&sandbox, "OPEN", false, r#"echo '{"merged":false}'"#).await;
+    let error = repo.pull_request_merge(7, MergeMethod::Merge, HEAD).await;
+    assert!(refused(error).contains("did not merge"));
+}
+
+#[tokio::test]
+async fn a_comment_goes_through_as_it_was_written() {
+    let sandbox = Sandbox::new();
+    // A merged pull request can still be discussed.
+    let repo = github(&sandbox, "MERGED", false, "echo '{}'").await;
+    let text = "--body é \"quoted\" $(rm) `x`\n@file";
+    repo.pull_request_comment(7, &format!(" {text}\n"))
+        .await
+        .unwrap();
+    assert_eq!(sent(&sandbox), serde_json::json!({ "body": text }));
+    assert!(log(&sandbox).contains("|repos/a/b/issues/7/comments|"));
+    assert!(!log(&sandbox).contains("quoted"), "not an argument");
+}
+
+#[tokio::test]
+async fn texts_are_checked_before_github_is_asked() {
+    let sandbox = Sandbox::new();
+    let repo = github(&sandbox, "OPEN", false, "echo '{}'").await;
+    for empty in ["", " \n\t"] {
+        assert!(refused(repo.pull_request_comment(7, empty).await).contains("comment"));
+        for (verdict, why) in [
+            (PrVerdict::RequestChanges, "has to change"),
+            (PrVerdict::Unknown, "what the review says"),
+        ] {
+            let review = repo.pull_request_review(7, verdict, empty, HEAD).await;
+            assert!(refused(review).contains(why), "{verdict:?}");
+        }
+    }
+    // Characters, not bytes.
+    let most = "é".repeat(MAX_PR_TEXT);
+    assert!(refused(repo.pull_request_comment(7, &format!("{most}a")).await).contains("Shorten"));
+    assert_eq!(log(&sandbox), "");
+    repo.pull_request_comment(7, &most).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_review_is_about_the_commit_that_was_read() {
+    for (verdict, body, event) in [
+        (PrVerdict::Approve, "", "APPROVE"),
+        (PrVerdict::RequestChanges, "No", "REQUEST_CHANGES"),
+    ] {
+        let sandbox = Sandbox::new();
+        let repo = github(&sandbox, "OPEN", true, "echo '{}'").await;
+        repo.pull_request_review(7, verdict, body, HEAD)
+            .await
+            .unwrap();
+        assert_eq!(
+            sent(&sandbox),
+            serde_json::json!({ "event": event, "body": body, "commit_id": HEAD })
+        );
+        assert!(log(&sandbox).contains("|repos/a/b/pulls/7/reviews|"));
+    }
+    let sandbox = Sandbox::new();
+    let repo = github(&sandbox, "OPEN", false, "echo '{}'").await;
+    let old = repo
+        .pull_request_review(7, PrVerdict::Approve, "", "old")
+        .await;
+    assert!(refused(old).contains("New commits"));
+    let sandbox = Sandbox::new();
+    let repo = github(&sandbox, "CLOSED", false, "echo '{}'").await;
+    let closed = repo
+        .pull_request_review(7, PrVerdict::Approve, "", HEAD)
+        .await;
+    assert!(refused(closed).contains("no longer open"));
+}
+
+#[tokio::test]
+async fn actions_explain_a_missing_login_and_a_missing_pull_request() {
+    for (body, why) in [
+        ("echo 'gh auth login' >&2; exit 4", "not signed in"),
+        (
+            "echo 'Could not resolve to a PullRequest with the number of 7.' >&2; exit 1",
+            "#7 was not found",
+        ),
+    ] {
+        let sandbox = Sandbox::new();
+        on_github(&sandbox);
+        let repo = with_gh(&sandbox, body).await;
+        let merge = repo.pull_request_merge(7, MergeMethod::Merge, HEAD).await;
+        assert!(refused(merge).contains(why));
+        assert!(refused(repo.pull_request_comment(7, "a").await).contains(why));
+        assert!(refused(repo.pull_request_checkout(7).await).contains(why));
+    }
+    let sandbox = Sandbox::new();
+    let missing = sandbox.repo().await.with_gh(&sandbox.outside("no-gh"));
+    let merge = missing
+        .pull_request_merge(7, MergeMethod::Merge, HEAD)
+        .await;
+    assert!(refused(merge).contains("not installed"));
+}
+
+/// What `gh pr checkout` does here: a branch of that name.
+const CHECKOUT: &str = "git switch -q -c theirs";
+
+#[tokio::test]
+async fn a_checkout_wants_a_clean_folder() {
+    let sandbox = Sandbox::new();
+    let repo = with_gh(&sandbox, CHECKOUT).await;
+    sandbox.write("new é.txt", "mine");
+    assert!(refused(repo.pull_request_checkout(7).await).contains("uncommitted changes"));
+    assert_eq!(log(&sandbox), "");
+    sandbox.remove("new é.txt");
+    repo.pull_request_checkout(7).await.unwrap();
+    assert_eq!(log(&sandbox), "pr|checkout|7|");
+    let branch = repo.current_branch().await.unwrap();
+    assert_eq!(branch.as_deref(), Some("theirs"));
+}
+
+#[tokio::test]
+async fn a_worktree_for_a_pull_request_stays_only_when_it_worked() {
+    let sandbox = Sandbox::new();
+    let (path, before) = (sandbox.outside("pr-7"), sandbox.state());
+    let refusing = with_gh(&sandbox, "echo 'HTTP 502' >&2; exit 1").await;
+    assert!(refusing.pull_request_worktree(&path, 7).await.is_err());
+    assert!(!path.exists());
+    assert!(!sandbox.git(["worktree", "list"]).contains("pr-7"));
+    assert_eq!(sandbox.state(), before);
+
+    let repo = with_gh(&sandbox, CHECKOUT).await;
+    let worktree = repo.pull_request_worktree(&path, 7).await.unwrap();
+    let branch = worktree.current_branch().await.unwrap();
+    assert_eq!(branch.as_deref(), Some("theirs"));
+    // The folder of the project did not move.
+    assert_eq!(sandbox.git(["branch", "--show-current"]), "main");
+
+    let empty = Sandbox::unborn();
+    let repo = with_gh(&empty, CHECKOUT).await;
+    let none = repo.pull_request_worktree(&empty.outside("x"), 7).await;
+    assert!(refused(none).contains("no commit"));
+}

@@ -10,7 +10,8 @@ use std::ffi::OsString;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-const FIELDS: &str = "number,url,title,state,isDraft,baseRefName,headRefName,statusCheckRollup";
+pub(crate) const FIELDS: &str =
+    "number,url,title,state,isDraft,baseRefName,headRefName,statusCheckRollup";
 /// The exit code of `gh` when it needs a login.
 const NOT_SIGNED_IN: i32 = 4;
 /// The status is read often, and signing in to `gh` is rare.

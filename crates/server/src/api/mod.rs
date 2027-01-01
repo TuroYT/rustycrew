@@ -12,6 +12,7 @@ mod import;
 pub mod operations;
 pub mod paths;
 pub(crate) mod projects;
+mod pulls;
 mod scan;
 mod search;
 mod sessions;
@@ -19,6 +20,7 @@ pub(crate) mod settings;
 mod skills;
 mod threads;
 pub(crate) mod trust;
+mod wake;
 mod watch;
 pub(crate) mod workspace;
 mod workspace_files;
@@ -108,7 +110,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
                 .create_beside(app, &call.worktree_of, call.config, call.message)
                 .await,
         ),
-        Call::ThreadUpdate(call) => done(app.engine.update(app, &call.id, call.patch).await),
+        Call::ThreadUpdate(call) => done(wake::update(app, call).await),
         Call::ThreadVisit(call) => done(app.engine.visit(app, &call.id).await),
         Call::ThreadReorder(call) => done(app.engine.reorder(app, call).await),
         Call::ThreadRetitle(call) => done(app.engine.retitle(app, &call.id).await),
@@ -195,6 +197,15 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::PrRefresh(call) => done(gitwork::refresh_pull_request(app, call).await),
         Call::PrDetailGet(call) => done(git::pull_request_detail(app, device.access, call).await),
         Call::PrSearch(call) => done(git::pull_request_search(app, call).await),
+        Call::PrMerge(call) => done(pulls::merge(app, call).await),
+        Call::PrCommentAdd(call) => done(pulls::comment(app, call).await),
+        Call::PrReviewAdd(call) => done(pulls::review(app, call).await),
+        Call::PrCheckout(call) => done(pulls::checkout(app, call).await),
+        Call::PrThread(call) => done(
+            app.engine
+                .create_for_pull_request(app, &call.project_id, call.number)
+                .await,
+        ),
         Call::GitCancel(call) => done(gitwork::cancel(app, call).await),
 
         Call::FilesList(call) => done(workspace_files::list(app, call).await),

@@ -11,7 +11,7 @@ use crate::{Hello, SessionInfo};
 use serde::Serialize;
 
 /// Raised by a change that the other side can notice.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 /// The oldest client this server works with. Raise it when a change breaks older clients.
 pub const OLDEST_CLIENT: u32 = 3;
 /// The oldest server this client works with: those of the two minor releases before it.

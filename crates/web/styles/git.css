@@ -393,6 +393,29 @@
   margin-top: 0.75rem;
   padding-inline-start: 1.5rem;
 }
+/* Under the pull request, in its lane. */
+.request-answer {
+  display: grid;
+  gap: 0.5rem;
+  max-width: 52rem;
+  padding: 0 1rem 2rem;
+  font-size: var(--text-sm);
+}
+.request-answer label {
+  display: grid;
+  gap: 0.5rem;
+}
+.request-answer label > span {
+  font-size: var(--text-read);
+  font-weight: 700;
+}
+.request-answer textarea {
+  min-height: 4.5rem;
+  max-height: 40dvh;
+  padding-block: 0.4375rem;
+  resize: vertical;
+  field-sizing: content;
+}
 .request-comment header {
   display: flex;
   align-items: center;
@@ -497,7 +520,14 @@
 .pr-list {
   margin-inline: -0.75rem;
 }
+.pr-list > li {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
 .pr-line {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 0.625rem;

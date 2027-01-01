@@ -222,6 +222,49 @@ fn every_call_is_in_the_right_class() {
         }
         .into_call()
     ));
+    // Speak on GitHub in the name of the person, or change files.
+    let (number, head) = (1, String::new);
+    assert!(needs_full(
+        PrMerge {
+            thread_id: id(),
+            number,
+            method: MergeMethod::Merge,
+            head: head()
+        }
+        .into_call()
+    ));
+    assert!(needs_full(
+        PrCommentAdd {
+            thread_id: id(),
+            number,
+            body: String::new()
+        }
+        .into_call()
+    ));
+    assert!(needs_full(
+        PrReviewAdd {
+            thread_id: id(),
+            number,
+            verdict: PrVerdict::Approve,
+            body: String::new(),
+            head: head()
+        }
+        .into_call()
+    ));
+    assert!(needs_full(
+        PrCheckout {
+            thread_id: id(),
+            number
+        }
+        .into_call()
+    ));
+    assert!(needs_full(
+        PrThread {
+            project_id: project(),
+            number
+        }
+        .into_call()
+    ));
     // Look around the machine.
     assert!(needs_full(FoldersBrowse { path: None }.into_call()));
     assert!(needs_full(

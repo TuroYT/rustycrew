@@ -10,6 +10,8 @@ pub enum Field {
     CommitMessage,
     PrTitle,
     PrBody,
+    /// A comment or a review for the pull request with this number.
+    PrAnswer(u64),
     /// An edited file.
     File(String),
 }
@@ -119,6 +121,9 @@ mod tests {
         assert_eq!(text(&a, &Field::CommitMessage), "fix: é");
         assert_eq!(text(&b, &Field::CommitMessage), "");
         assert_eq!(get(&b, &Field::File("src/a".into())), Some(draft));
+
+        set_text(&a, Field::PrAnswer(7), "Nice".into());
+        assert_eq!(text(&a, &Field::PrAnswer(8)), "");
 
         set_text(&a, Field::CommitMessage, String::new());
         assert_eq!(get(&a, &Field::CommitMessage), None);

@@ -21,6 +21,8 @@ mod field;
 mod limits;
 mod pages;
 mod projects;
+#[cfg(unix)]
+mod pulls;
 mod queue;
 mod schedules;
 mod sessions;

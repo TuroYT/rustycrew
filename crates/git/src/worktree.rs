@@ -60,6 +60,37 @@ impl Repo {
             }
             tracing::warn!(%error, "the worktree was created but a hook failed");
         }
+        self.open_worktree(path).await
+    }
+
+    /// A new worktree at the current commit, on no branch.
+    pub(crate) async fn worktree_add_detached(&self, path: &Path) -> Result<Self> {
+        let Some(start) = self.head().await? else {
+            return invalid(
+                "This repository has no commit yet. A worktree needs one to start from.",
+            );
+        };
+        let lock = self.worktrees_lock().await;
+        let _alone = lock.write().await;
+        let added = self
+            .git()
+            .args(["worktree", "add", "--quiet", "--detach", "--"])
+            .arg(path)
+            .arg(start)
+            .timeout(SLOW)
+            .stdout()
+            .await;
+        if let Err(error) = added {
+            // A failing post-checkout hook comes after a complete checkout.
+            if !self.is_listed(path).await {
+                return Err(error);
+            }
+            tracing::warn!(%error, "the worktree was created but a hook failed");
+        }
+        self.open_worktree(path).await
+    }
+
+    async fn open_worktree(&self, path: &Path) -> Result<Self> {
         let root = path.join(path_of(&self.prefix));
         // The folder may not exist at that commit.
         tokio::fs::create_dir_all(&root).await?;

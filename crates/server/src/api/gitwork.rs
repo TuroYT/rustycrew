@@ -27,7 +27,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The same for a call that changes files: a turn that starts meanwhile waits until the
 /// returned guard is dropped.
-async fn alone(app: &Shared, thread: &ThreadId) -> Reply<(Located, Repo, FolderAlone)> {
+pub(super) async fn alone(app: &Shared, thread: &ThreadId) -> Reply<(Located, Repo, FolderAlone)> {
     let (located, repo) = quiet(app, thread).await?;
     let folder = app.engine.folder_alone(located.path(), PATIENCE).await;
     // A turn may have begun before the folder was ours.
@@ -38,13 +38,13 @@ async fn alone(app: &Shared, thread: &ThreadId) -> Reply<(Located, Repo, FolderA
     Ok((located, repo, folder))
 }
 
-async fn repository(located: &Located) -> Reply<Repo> {
+pub(super) async fn repository(located: &Located) -> Reply<Repo> {
     workspace::repository(located)
         .await?
         .ok_or_else(|| invalid("This folder is not a git repository."))
 }
 
-fn begin(app: &Shared, thread: &ThreadId, operation: GitOperation) -> Reply<Running> {
+pub(super) fn begin(app: &Shared, thread: &ThreadId, operation: GitOperation) -> Reply<Running> {
     let target = GitTarget::Thread {
         thread_id: thread.clone(),
     };
@@ -223,7 +223,7 @@ pub async fn refresh_pull_request(app: &Shared, call: PrRefresh) -> Reply<Option
 
 /// After a change of branch or a push: what the threads of this folder say about
 /// their branch and pull request is read again.
-async fn sync_threads(
+pub(super) async fn sync_threads(
     app: &Shared,
     located: &Located,
     repo: &Repo,

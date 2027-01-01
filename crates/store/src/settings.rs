@@ -44,6 +44,11 @@ pub(crate) fn reset_key(reset: &str) -> String {
     format!("reset_request {reset}")
 }
 
+/// What an agent was already told about a pull request.
+pub(crate) fn watch_key(url: &str) -> String {
+    format!("pull_request_watch {url}")
+}
+
 pub(crate) fn remove(conn: &Connection, key: &str) -> Result<()> {
     conn.prepare_cached("DELETE FROM kv WHERE key = ?1")?
         .execute([key])?;

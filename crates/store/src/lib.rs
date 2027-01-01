@@ -495,6 +495,30 @@ impl Store {
             .await
     }
 
+    /// What the watch over the pull request at `url` remembers, in its own form.
+    pub async fn pull_request_watch<T>(&self, url: &str) -> Result<Option<T>>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        let key = settings::watch_key(url);
+        let stored = self.db.run(move |c| settings::get(c, &key)).await?;
+        stored.map(|json| codec::from_json(&json)).transpose()
+    }
+    /// `None` forgets it.
+    pub async fn pull_request_watch_set<T>(&self, url: &str, watch: Option<&T>) -> Result<()>
+    where
+        T: serde::Serialize + Clone + Send + 'static,
+    {
+        let key = settings::watch_key(url);
+        let watch = watch.cloned();
+        self.db
+            .run(move |c| match watch {
+                Some(watch) => settings::save(c, &key, &watch),
+                None => settings::remove(c, &key),
+            })
+            .await
+    }
+
     /// The agents that answered the last time they were asked.
     pub async fn known_agents(&self) -> Result<Vec<KnownAgent>> {
         let stored = self
