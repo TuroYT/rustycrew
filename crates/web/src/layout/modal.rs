@@ -7,6 +7,7 @@ use crate::ui::{Icon, IconButton, Kind, Size};
 use leptos::html;
 use leptos::prelude::*;
 use rustycrew_i18n::common;
+use wasm_bindgen::JsCast;
 
 /// A page opened over the screen. Escape, the button and a press beside it go back to the
 /// thread. The page puts its own bar and body in it.
@@ -60,8 +61,11 @@ pub fn RouteModal(
                 class="route-modal" role="dialog" aria-modal="true" aria-label=label
                 tabindex="-1" node_ref=node
                 on:keydown=move |event| {
-                    // From a field, Escape first leaves the field.
-                    if event.key() == "Escape" && !event.default_prevented() {
+                    // From a field, Escape first leaves the field. In a dialog opened from the
+                    // page, the browser closes the dialog.
+                    let target = event.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok());
+                    let in_dialog = target.is_some_and(|t| matches!(t.closest("dialog"), Ok(Some(_))));
+                    if event.key() == "Escape" && !event.default_prevented() && !in_dialog {
                         event.prevent_default();
                         take_focus();
                     }
