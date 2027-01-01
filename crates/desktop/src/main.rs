@@ -92,6 +92,9 @@ impl Args {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = rustycrew_server::pdf_worker() {
+        return code;
+    }
     // Before anything is said. The window then takes the choice of its page.
     rustycrew_i18n::set(language::system());
     let args = match Args::try_parse() {

@@ -26,7 +26,15 @@ pub fn local_picture(url: &str, root: &str) -> Option<FileRef> {
         return None;
     }
     let path = crate::router::decode(url.strip_prefix("file://").unwrap_or(url));
-    let file = file_ref(&path, root)?;
+    // A name in prose ends at a space, an address of an image does not: read it with the
+    // spaces filled, then take them back.
+    let filled = |text: &str| text.replace(' ', "_");
+    let mut file = file_ref(&filled(&path), &filled(root))?;
+    if path.contains(' ') {
+        let slashed = path.replace('\\', "/");
+        let at = filled(&slashed).rfind(&file.path)?;
+        file.path = slashed.get(at..at + file.path.len())?.to_owned();
+    }
     (media_kind(&file.path) == Some(MediaKind::Image)).then_some(file)
 }
 
@@ -208,12 +216,21 @@ mod tests {
     const ROOT: &str = "/home/ada/ledger";
 
     #[test]
+    fn a_folder_with_spaces_keeps_them() {
+        let root = "/home/ada/my ledger";
+        let url = "/home/ada/my%20ledger/a%20b/c.png";
+        let found = local_picture(url, root).map(|file| file.path);
+        assert_eq!(found.as_deref(), Some("a b/c.png"));
+    }
+
+    #[test]
     fn only_pictures_of_the_workspace_are_shown() {
         for (url, path) in [
             ("shot.png", "shot.png"),
             ("./out/%C3%A9%20a.JPG", "out/é a.JPG"),
             ("/home/ada/ledger/docs/a.webp", "docs/a.webp"),
             ("file:///home/ada/ledger/a.gif", "a.gif"),
+            ("Screen Shot 2.png", "Screen Shot 2.png"),
         ] {
             let found = local_picture(url, ROOT).map(|file| file.path);
             assert_eq!(found.as_deref(), Some(path), "{url}");

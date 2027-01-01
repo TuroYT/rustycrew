@@ -25,15 +25,16 @@ pub async fn media(app: &Shared, call: FileMedia) -> Reply<MediaInfo> {
 pub async fn pdf(app: &Shared, call: PdfInfo) -> Reply<PdfPages> {
     let located = workspace::locate(app, &call.thread_id).await?;
     let (root, path) = (located.root, call.path);
-    crate::pdf::apart(move || {
-        let (bytes, size, modified) = crate::pdf::read(&root, &path)?;
-        Ok(PdfPages {
-            pages: crate::pdf::pages(bytes)?,
-            size,
-            modified,
-        })
+    let done = crate::pdf::run(root, path, crate::pdf::Job::Info).await?;
+    let pages = done
+        .output
+        .try_into()
+        .map_err(|_| internal("no page count"))?;
+    Ok(PdfPages {
+        pages: u32::from_be_bytes(pages),
+        size: done.size,
+        modified: done.modified,
     })
-    .await
 }
 
 pub async fn write(app: &Shared, call: FileWrite) -> Reply<String> {

@@ -5,6 +5,7 @@
 pub mod console;
 pub mod files;
 pub mod group;
+pub mod memory;
 pub mod path;
 #[cfg(windows)]
 pub mod pipe;

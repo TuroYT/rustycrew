@@ -79,8 +79,13 @@ impl HomeArgs {
     }
 }
 
+fn main() -> ExitCode {
+    // Before any thread: the worker caps its own memory.
+    rustycrew_server::pdf_worker().unwrap_or_else(command)
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn command() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command.unwrap_or(Command::Serve(cli.serve)) {
         Command::Serve(args) => serve::run(args).await,

@@ -42,10 +42,10 @@ use windows_sys::{
             },
             JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob,
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation,
-                JobObjectExtendedLimitInformation, QueryInformationJobObject,
-                SetInformationJobObject, TerminateJobObject,
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+                QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
             },
             Threading::{
                 CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess, GetProcessTimes, INFINITE,
@@ -82,6 +82,30 @@ unsafe fn own(handle: HANDLE) -> io::Result<OwnedHandle> {
     }
     // SAFETY: the caller hands over a valid handle.
     Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+}
+
+/// Puts this process in a job of its own that caps what it commits. The job is never
+/// closed: it goes with the process.
+pub fn limit_own_memory(bytes: usize) -> io::Result<()> {
+    let job = Job::new()?;
+    // SAFETY: the structure is plain numbers, for which zero is valid.
+    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
+    limits.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+    limits.ProcessMemoryLimit = bytes;
+    // SAFETY: the pointer and the size describe `limits`, which outlives the call.
+    check(unsafe {
+        SetInformationJobObject(
+            job.raw(),
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+    })?;
+    // SAFETY: the pseudo handle of the current process is always valid.
+    check(unsafe { AssignProcessToJobObject(job.raw(), GetCurrentProcess()) })?;
+    std::mem::forget(job);
+    Ok(())
 }
 
 /// Processes that end together. Everything they start belongs to it as well, and closing

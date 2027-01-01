@@ -38,8 +38,8 @@ pub(super) async fn pdf(
     let path = asked.path.clone();
     let (kind, length, body) = match asked.page {
         Some(page) => {
-            let png = pdf::apart(move || pdf::draw(pdf::read(&root, &path)?.0, page, asked.width));
-            let png = png.await?;
+            let job = pdf::Job::Page(page, asked.width);
+            let png = pdf::run(root, path, job).await?.output;
             ("image/png", png.len() as u64, Body::from(png))
         }
         None => {

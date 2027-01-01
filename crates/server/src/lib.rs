@@ -20,6 +20,7 @@ pub mod terminals;
 mod util;
 
 pub use config::Config;
+pub use pdf::worker as pdf_worker;
 pub use rustycrew_assets as assets;
 
 use rustycrew_store::Store;
