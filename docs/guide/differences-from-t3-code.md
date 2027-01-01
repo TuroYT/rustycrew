@@ -30,7 +30,8 @@ is about the versions we compared, in December 2026.
   floating window.
 - Workflows of its own, and visual replies made by tools. The workflows and subagents that Claude Code
   starts are shown.
-- Issue trackers such as Jira and Linear, and secret managers.
+- Issue trackers such as Jira and Linear, and secret managers. An agent can still
+  [ask you for a secret](threads.md#secrets) outside the conversation.
 - Pull requests on other hosts than GitHub.
 - Guest links to one thread.
 - Themes with your own colours or CSS.

@@ -7,6 +7,7 @@ use super::draft::{Draft, Pending, SendState};
 use super::field::Field;
 use super::files::{self, FileEntry, Progress};
 use super::gate::{self, Gate, State};
+use super::guard::Guard;
 use super::input::{self, AppCommand, Which};
 use super::intake::Intake;
 use super::question::Quiz;
@@ -17,7 +18,7 @@ use crate::app::App;
 use leptos::prelude::*;
 use rustycrew_i18n::t;
 use rustycrew_proto::rpc::Delivery;
-use rustycrew_proto::{AgentInfo, ReviewComment, RunConfig};
+use rustycrew_proto::{AgentInfo, ReviewComment, RunConfig, ThreadId};
 
 /// What to do once a message is on its way.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,6 +68,8 @@ pub struct Way {
     pub on_command: Callback<AppCommand>,
     /// See `Editor::duplicates`.
     pub duplicates: bool,
+    /// `None` on the start screen.
+    pub thread: StoredValue<Option<ThreadId>>,
 }
 
 /// Everything about the message being written.
@@ -106,6 +109,7 @@ pub struct Desk {
     way: Way,
     /// Speaking the message instead of typing it.
     pub dictate: Dictate,
+    pub guard: Guard,
 }
 
 impl Desk {
@@ -190,6 +194,7 @@ impl Desk {
             held: RwSignal::new(None),
             way,
             dictate: Dictate::new(),
+            guard: Guard::new(app, text, way.thread),
         };
         this.follow();
         this
@@ -285,6 +290,10 @@ impl Desk {
             return;
         }
         if !self.gate.get_untracked().can_send {
+            return;
+        }
+        let this = *self;
+        if self.guard.stops(move || this.submit(which, after)) {
             return;
         }
         if self.progress.get_untracked().uploading > 0 {

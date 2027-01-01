@@ -320,6 +320,7 @@ async fn waiting_for(app: &Shared, thread: &ThreadId) -> Value {
                 json!({"kind": "question", "questions": texts})
             }
             RequestBody::Plan { .. } => json!({"kind": "plan approval"}),
+            RequestBody::Secret { name, .. } => json!({"kind": "secret", "name": name}),
             RequestBody::Unknown => json!({"kind": "unknown"}),
         })
         .collect();

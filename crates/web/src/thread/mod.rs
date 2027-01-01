@@ -23,6 +23,7 @@ mod plan;
 mod queue;
 mod rows;
 mod scroll;
+mod secret;
 mod selection;
 pub mod timeline;
 mod tool;

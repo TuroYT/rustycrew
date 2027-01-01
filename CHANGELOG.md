@@ -6,6 +6,14 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An agent can ask for a password or a key on a card outside the conversation, with the new tool
+  `request_secret`. It gets the path of a private file, deleted after 24 hours.
+- A message that holds an API key or a private key says so before it is sent, and can put the key in
+  such a file instead.
+- Connect: the owner can delete the account of a member, with its sessions, machines and links.
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

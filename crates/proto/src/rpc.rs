@@ -176,6 +176,13 @@ rpcs! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within_ms: Option<u64>,
     } -> ();
+    /// Puts a secret that was pasted in a message in a private file of the server, and gives its
+    /// path. It is deleted after a day, or with the thread.
+    write SecretKeep {
+        /// `None` for a thread that has not started.
+        thread_id: Option<ThreadId>,
+        value: SecretText,
+    } -> String;
     write QueueEdit { thread_id: ThreadId, id: QueuedId, message: MessageInput } -> ();
     /// Puts the message right before another one, or last.
     write QueueMove { thread_id: ThreadId, id: QueuedId, before: Option<QueuedId> } -> ();

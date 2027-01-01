@@ -232,6 +232,8 @@ pub(super) fn decide(kind: &AskKind, answer: RequestAnswer) -> (Value, Option<St
             };
             return (answered(ids, &answers), None);
         }
+        // Never comes here: the server keeps it.
+        RequestAnswer::Secret { .. } => return (cancelled(kind), None),
     };
     let response = match kind {
         AskKind::Decision { session: wide } => {

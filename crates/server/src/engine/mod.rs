@@ -15,6 +15,7 @@ mod organize;
 mod queue;
 mod recovery;
 mod resume;
+mod secrets;
 mod session;
 mod setup;
 mod timeline;
@@ -43,6 +44,7 @@ use rustycrew_agents::capabilities;
 use rustycrew_git::GitError;
 use rustycrew_platform::group::Group;
 use rustycrew_proto::{rpc::*, *};
+pub use secrets::Outcome as SecretOutcome;
 use session::ForkPoint;
 use std::{
     collections::HashMap,

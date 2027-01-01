@@ -415,6 +415,18 @@ pub fn view(now: Millis, thread: Thread) -> ThreadView {
             );
             script.ask(now, questions());
         }
+        "secret" => {
+            script.turn(
+                started,
+                vec![user("Compare our plans with those on Stripe.")],
+            );
+            let body = RequestBody::Secret {
+                name: "STRIPE_API_KEY".into(),
+                reason: "To list the plans. A restricted key that can read products is enough."
+                    .into(),
+            };
+            script.ask(now, body);
+        }
         "waiting" => {
             let server = call("Bash", ToolKind::Command, "cargo run -- import --year 2025");
             let agent = subagent(

@@ -145,6 +145,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
                 .respond(app, &call.thread_id, &call.request_id, call.answer)
                 .await,
         ),
+        Call::SecretKeep(call) => done(threads::keep_secret(app, call).await),
         Call::QueueEdit(call) => done(
             app.engine
                 .queue_edit(app, &call.thread_id, &call.id, call.message)

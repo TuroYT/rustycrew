@@ -153,6 +153,7 @@ folder is in use.
 |---|---|
 | `rustycrew.sqlite` | Projects, conversations, settings, paired devices, usage |
 | `attachments/` | Files that were sent with messages |
+| `secrets/` | Secrets you gave to agents, each in a file readable by your user only. A file is deleted after 24 hours, or with its thread. |
 | `worktrees/<project>/<branch>/` | The worktrees of threads, unless you chose another place |
 | `scratch/<name>/` | The folders of threads without a project |
 | `logs/` | One file a day, 7 of them |

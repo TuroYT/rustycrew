@@ -63,6 +63,30 @@ press its number (`Alt` and the number while you are in the field), or type an a
 own. With several questions, **Next question** and
 **Previous** go through them, and **Submit answers** sends them all.
 
+## Secrets
+
+An agent that needs a password, an API key or a token can ask for it on a card of its own. Type or
+paste the secret and press **Give secret**, or **Decline**. A private key of several lines can be pasted
+whole.
+
+- The secret goes to a file on the machine that only your user can read. The agent is given the path
+  of the file. The conversation, the database and the log do not get the secret.
+- The file is deleted after 24 hours, or with the thread.
+- The card closes when the turn ends. If you need time to find the key, decline and give it later.
+- The agent can read the file, or it would be of no use. It is told not to print it. If it does so
+  anyway, the secret shows in the conversation like any other output.
+
+RustyCrew also looks for keys in what you write. When your message holds one, a line above the field
+says so, and nothing is sent before you choose:
+
+- **Secure and send** puts the key in such a file, and its path in the message instead.
+- **Send as is** leaves the message alone. The key then stays in the conversation.
+
+The answers you type to questions are checked the same way. It knows the keys of common providers, private
+keys, and values after a name such as `API_KEY=`. It cannot know every key, and it does not look into
+attached files. Until you secure it, a pasted key is also in the unsent message that this browser
+keeps.
+
 ## Plans
 
 Turn on **Plan first** in the model menu, press `Alt+P`, or send `/plan`. The agent reads the

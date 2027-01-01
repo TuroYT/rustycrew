@@ -81,6 +81,10 @@ impl Config {
     pub fn attachment(&self, id: &AttachmentId) -> PathBuf {
         self.attachments().join(id.as_str())
     }
+    /// What users handed to agents outside the conversation.
+    pub fn secrets(&self) -> PathBuf {
+        self.home.join("secrets")
+    }
     pub fn worktrees(&self) -> PathBuf {
         self.home.join("worktrees")
     }

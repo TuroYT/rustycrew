@@ -1,6 +1,6 @@
 //! The tools: what they are called, what they take and which function runs them.
 
-use super::{Answer, Ctx, ToolError, args::Args, schedules, threads};
+use super::{Answer, Ctx, ToolError, args::Args, schedules, secrets, threads};
 use serde_json::{Value, json};
 
 /// `None` when no tool has this name.
@@ -17,6 +17,7 @@ pub async fn run(ctx: &Ctx, name: &str, args: &Args) -> Option<Result<Answer, To
         "schedule_create" => schedules::create(ctx, args).await,
         "schedule_list" => schedules::list(ctx).await,
         "schedule_delete" => schedules::delete(ctx, args).await,
+        "request_secret" => secrets::request(ctx, args).await,
         _ => return None,
     };
     Some(result.map(Answer::from))
@@ -215,6 +216,20 @@ pub fn all() -> Vec<Value> {
             object(json!({"schedule_id": {"type": "string"}}), &["schedule_id"]),
             false,
         ),
+        tool(
+            "request_secret",
+            "Ask for a secret",
+            "Asks the person for a password, an API key or a token on a private card, outside the conversation. You get the path of a file that holds it, readable for 24 hours, and never the secret itself. Never ask for a secret in chat. While the status is waiting, call again with the same name.",
+            object(
+                json!({
+                    "name": {"type": "string", "description": "What it is, in a few words or as a variable, such as STRIPE_API_KEY. The same name finds the same card."},
+                    "reason": {"type": "string", "description": "What you need it for and with which rights, in one sentence. The person reads it."},
+                    "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 45, "description": "Seconds to wait, at most 45. Default 45. The card stays open after that."},
+                }),
+                &["name", "reason"],
+            ),
+            false,
+        ),
     ]
 }
 
@@ -272,7 +287,8 @@ mod tests {
                 "thread_stop",
                 "schedule_create",
                 "schedule_list",
-                "schedule_delete"
+                "schedule_delete",
+                "request_secret"
             ]
         );
         for tool in &tools {

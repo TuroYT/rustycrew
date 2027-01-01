@@ -92,7 +92,7 @@ impl Actor {
         self.record(key, parent.as_deref(), body).await
     }
 
-    async fn request(
+    pub(super) async fn request(
         &mut self,
         native: String,
         item_key: Option<String>,

@@ -14,6 +14,7 @@ pub mod hub;
 pub mod mcp;
 pub mod resets;
 pub mod scheduler;
+mod secrets;
 pub mod t3;
 pub mod terminals;
 mod util;

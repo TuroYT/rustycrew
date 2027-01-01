@@ -396,6 +396,7 @@ impl Demo {
             Call::RequestRespond(call) => {
                 self.respond(&call.thread_id, &call.request_id, call.answer)
             }
+            Call::SecretKeep(_) => ok("/home/ada/.local/share/rustycrew/secrets/demo/a1b2c3"),
             Call::ThreadRevert(call) => self.revert(&call.thread_id, &call.turn_id),
             Call::QueueEdit(call) => {
                 self.edit_queue(&call.thread_id, |queue| edit(queue, &call.id, call.message))

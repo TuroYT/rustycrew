@@ -18,6 +18,7 @@ mod fixtures;
 mod pages;
 pub(crate) mod rules;
 mod schedules;
+mod secrets;
 mod threads;
 mod tools;
 
@@ -43,7 +44,8 @@ const UNSUPPORTED_VERSION: i64 = -32022;
 const INSTRUCTIONS: &str = "These tools let you work with the other threads of RustyCrew. \
 Call crew_overview first. Use delegate_task to hand a self-contained task to another thread and get its answer back, \
 thread_read to see what a thread did, and thread_send to message one. You cannot answer a thread's questions or approvals: \
-when one waits for a person, tell the user. A thread never gets more rights than yours.";
+when one waits for a person, tell the user. A thread never gets more rights than yours. \
+When you need a password, a key or a token from the user, call request_secret: never ask for one in chat.";
 
 /// A tool call that failed in a way its caller can read and act on.
 #[derive(Debug)]
@@ -372,7 +374,7 @@ async fn run_tool(
     match app.store.settings().await {
         // An agent that already works keeps the list it was given.
         Ok(settings) if !settings.agent_tools => Some(Err(ToolError::new(
-            "The user turned off the tools that work with other threads.",
+            "The user turned off the RustyCrew tools.",
         ))),
         Ok(_) => tools::run(&ctx, name, args).await,
         Err(error) => Some(Err(internal(error).into())),
