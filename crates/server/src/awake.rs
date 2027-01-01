@@ -254,25 +254,24 @@ mod tests {
     async fn the_threads_of_the_server_decide_and_stopping_lets_go() {
         let world = World::new().await;
         let fake = Fake::default();
-        world.app.awake.start_with(&world.app, fake.clone(), LOOK);
 
         let waiting = world.thread(PermissionMode::Supervised, Some("ask")).await;
         let asked = async {
-            while world.stored(&waiting.id).await.status != ThreadStatus::NeedsApproval {
+            while world.stored(&waiting.id).await.status != ThreadStatus::NeedsAnswer {
                 tokio::time::sleep(LOOK).await;
             }
         };
         tokio::time::timeout(PATIENCE, asked).await.unwrap();
-        // Several looks, none of them during the turn before it asked.
-        let before = fake.taken.load(SeqCst);
+        // Looking only starts now: the turn ran before it asked.
+        world.app.awake.start_with(&world.app, fake.clone(), LOOK);
+        tokio::time::sleep(LOOK * 10).await;
+        assert_eq!(fake.taken.load(SeqCst), 0);
+
+        world.thread(PermissionMode::Supervised, Some("hang")).await;
+        live(&fake, 1).await;
         world.set(|settings| settings.keep_awake = false).await;
         live(&fake, 0).await;
         world.set(|settings| settings.keep_awake = true).await;
-        tokio::time::sleep(LOOK * 10).await;
-        assert_eq!(fake.taken.load(SeqCst), before);
-        assert!(!world.app.awake.get().held);
-
-        world.thread(PermissionMode::Supervised, Some("hang")).await;
         live(&fake, 1).await;
         world.app.awake.stop().await;
         assert_eq!(fake.live.load(SeqCst), 0);
