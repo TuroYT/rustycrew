@@ -122,8 +122,9 @@ This list is made from the program.
 | Commit and pull request instructions | Added to what the agent is told when it writes a commit message or a pull request. |
 | Who writes them | An agent names new threads and drafts commit messages and pull requests. Without one, Claude Code names its threads with Haiku, other threads keep their first words, and messages come from the file names. |
 | Wake agents for their pull request | The agent of a thread gets a message when its pull request needs work. Each such turn uses your agent's limits. A thread can choose otherwise in its Pull request tab, and threads started by an agent are left out. |
-| Wake on failed checks | Applies to the threads that are woken for their pull request. |
-| Wake on reviews and comments | From owners, members and collaborators of the repository, and from bots that review. What the GitHub account of the server writes does not count. |
+| Wake on failed checks | Applies to the threads that are woken for their pull request. Pull requests of outsiders are left out. |
+| Wake on reviews and comments | From owners, members and collaborators of the repository, and from the bots you name below. What the GitHub account of the server writes does not count. |
+| Bots that may wake an agent | Names of their GitHub accounts, with commas between them. Their reviews are then read by your agents, except on the pull requests of outsiders. Empty ignores all bots. |
 
 ### Worktrees
 

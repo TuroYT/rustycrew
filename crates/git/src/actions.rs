@@ -229,6 +229,7 @@ impl Repo {
             let run = repo
                 .gh()
                 .args(["pr", "checkout", &number.to_string()])
+                .without_hooks(&repo.git_dir)
                 .timeout(SLOW)
                 .watched(&repo.watch);
             let command = run.describe();

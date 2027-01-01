@@ -257,7 +257,7 @@ fn Detail(
                     <Obstacle act detail=known/>
                 </header>
                 <Facts review reviewers labels/>
-                <Watch act state=pr.state/>
+                <Watch act state=pr.state outside=detail.outside/>
                 <section>
                     <h3>{t!("Description", "Description")}</h3>
                     {if body.trim().is_empty() {
@@ -335,6 +335,7 @@ pub(super) mod tests {
             head_sha: String::new(),
             merge_methods: Vec::new(),
             own: false,
+            outside: false,
             from_fork: false,
         }
     }

@@ -392,8 +392,16 @@ impl Act {
 }
 
 /// What wakes the agent, or that nothing does any more.
-fn watch_hint(settings: &Settings) -> &'static str {
+fn watch_hint(settings: &Settings, outside: bool) -> &'static str {
     match (settings.wake_on_checks, settings.wake_on_reviews) {
+        (_, true) if outside => t!(
+            "Its author is not a member of the repository. Only the reviews and comments of members wake the agent.",
+            "Son auteur n’est pas membre du dépôt. Seuls les relectures et commentaires des membres réveillent l’agent."
+        ),
+        (true, false) if outside => t!(
+            "Its author is not a member of the repository, so its failed checks do not wake the agent.",
+            "Son auteur n’est pas membre du dépôt : ses vérifications échouées ne réveillent pas l’agent."
+        ),
         (true, true) => t!(
             "RustyCrew sends it a message when a check fails, or when a review or a comment arrives.",
             "RustyCrew lui envoie un message quand une vérification échoue, ou quand une relecture ou un commentaire arrive."
@@ -420,7 +428,7 @@ fn choice(wanted: bool, by_default: bool) -> Option<bool> {
 
 /// Whether the agent of the thread is woken for its own open pull request.
 #[component]
-pub fn Watch(act: Act, state: PrState) -> impl IntoView {
+pub fn Watch(act: Act, state: PrState, outside: bool) -> impl IntoView {
     let app = act.app;
     let thread = move || app.shell.thread(&act.thread.try_get_value()?);
     let on = Signal::derive(move || {
@@ -445,7 +453,7 @@ pub fn Watch(act: Act, state: PrState) -> impl IntoView {
         <Show when=move || is_shown.get()>
             <Switch
                 label={t!("Wake the agent", "Réveiller l’agent")} checked=on on_change=change
-                hint=Signal::derive(move || app.shell.settings.with(watch_hint).to_owned())
+                hint=Signal::derive(move || app.shell.settings.with(|s| watch_hint(s, outside)).to_owned())
                 disabled=Signal::derive(move || {
                     nothing_wakes() || app.net.status.get() != Connection::Live
                 })
@@ -725,6 +733,17 @@ mod tests {
         assert_eq!(choice(false, false), None);
         assert_eq!(choice(true, false), Some(true));
         assert_eq!(choice(false, true), Some(false));
+    }
+
+    #[test]
+    fn the_hint_says_what_wakes_the_agent() {
+        let mut settings = Settings::default();
+        assert!(watch_hint(&settings, false).contains("when a check fails, or"));
+        assert!(!watch_hint(&settings, true).contains("check fails"));
+        settings.wake_on_reviews = false;
+        assert!(watch_hint(&settings, true).contains("do not wake"));
+        settings.wake_on_checks = false;
+        assert!(watch_hint(&settings, true).contains("both off"));
     }
 
     #[test]

@@ -194,6 +194,46 @@ async fn a_checkout_wants_a_clean_folder() {
 }
 
 #[tokio::test]
+async fn a_branch_cannot_run_its_own_hooks_while_it_is_checked_out() {
+    let sandbox = Sandbox::new();
+    let mark = sandbox.outside("bitten");
+    sandbox.git(["config", "core.hooksPath", "hooks"]);
+    sandbox.git(["switch", "-q", "-c", "theirs"]);
+    fs::create_dir(sandbox.path.join("hooks")).unwrap();
+    for hook in [
+        "post-checkout",
+        "reference-transaction",
+        "post-index-change",
+    ] {
+        script(
+            &sandbox.path.join("hooks").join(hook),
+            &format!("echo {hook} >> '{}'", mark.display()),
+        );
+    }
+    sandbox.commit_all("hooks");
+    sandbox.git(["switch", "-q", "main"]);
+    // The trap works: git alone runs the hook of the branch it switches to.
+    sandbox.git(["switch", "-q", "theirs"]);
+    assert!(mark.exists());
+    sandbox.git(["switch", "-q", "main"]);
+    fs::remove_file(&mark).unwrap();
+
+    let repo = with_gh(&sandbox, "git switch -q theirs && git branch more").await;
+    repo.pull_request_checkout(7).await.unwrap();
+    let branch = repo.current_branch().await.unwrap();
+    assert_eq!(branch.as_deref(), Some("theirs"));
+    assert!(!mark.exists(), "{}", fs::read_to_string(&mark).unwrap());
+
+    sandbox.git(["switch", "-q", "main"]);
+    let _ = fs::remove_file(&mark);
+    let repo = with_gh(&sandbox, "git switch -q theirs").await;
+    let path = sandbox.outside("pr-7");
+    repo.pull_request_worktree(&path, 7).await.unwrap();
+    assert!(path.join("hooks/post-checkout").exists());
+    assert!(!mark.exists(), "{}", fs::read_to_string(&mark).unwrap());
+}
+
+#[tokio::test]
 async fn a_worktree_for_a_pull_request_stays_only_when_it_worked() {
     let sandbox = Sandbox::new();
     let (path, before) = (sandbox.outside("pr-7"), sandbox.state());

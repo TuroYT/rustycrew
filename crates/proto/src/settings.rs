@@ -39,6 +39,8 @@ pub struct Settings {
     /// What wakes it: a failed check, and a review or a comment.
     pub wake_on_checks: bool,
     pub wake_on_reviews: bool,
+    /// Logins of the bots whose reviews wake it. Others are not heard.
+    pub wake_bots: Vec<String>,
     /// Models the user starred, in the order they were added.
     pub favorite_models: Vec<FavoriteModel>,
     /// Give agents the RustyCrew tools (list threads, delegate work, schedule).
@@ -58,6 +60,17 @@ pub struct Settings {
     /// condition. A command starting with `-` removes earlier rules, see [`Keybinding`].
     /// Clients save the whole list.
     pub keybinding_rules: Vec<Keybinding>,
+}
+
+/// Most names in [`Settings::wake_bots`].
+pub const MAX_BOTS: usize = 20;
+
+/// The login of an account on GitHub, as the API writes it: a bot has no `[bot]` at its end.
+pub fn is_login(text: &str) -> bool {
+    (1..=100).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 impl Default for Settings {
@@ -84,6 +97,7 @@ impl Default for Settings {
             watch_pull_requests: false,
             wake_on_checks: true,
             wake_on_reviews: true,
+            wake_bots: Vec::new(),
             favorite_models: Vec::new(),
             agent_tools: true,
             browser: BrowserSettings::default(),

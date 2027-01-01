@@ -64,6 +64,7 @@ fn validate(app: &Shared, settings: &Settings) -> Reply<()> {
             "The instructions for commit messages can have {MAX_TEXT_CHARS} characters at most."
         )));
     }
+    check_bots(&settings.wake_bots)?;
     check_dictation(&settings.dictation)?;
     check_agents(settings)?;
     check_keybindings(settings)?;
@@ -77,6 +78,19 @@ fn validate(app: &Shared, settings: &Settings) -> Reply<()> {
         check_known_agent(app, settings, &writer.agent, "agent that writes texts")?;
     }
     Ok(())
+}
+
+fn check_bots(bots: &[String]) -> Reply<()> {
+    if bots.len() > MAX_BOTS {
+        return Err(invalid(format!("Name {MAX_BOTS} bots at most.")));
+    }
+    match bots.iter().find(|bot| !is_login(bot)) {
+        Some(bad) => Err(invalid(format!(
+            "“{}” is not the name of a GitHub account.",
+            crate::util::first_chars(bad, 60)
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn check_dictation(dictation: &DictationSettings) -> Reply<()> {

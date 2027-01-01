@@ -330,7 +330,7 @@ pub(super) async fn look(app: &Shared, asked: &mut HashMap<String, Instant>) {
         let Ok(Some(repo)) = Repo::discover(Path::new(&thread.workspace.path)).await else {
             continue;
         };
-        match repo.pull_request_pulse(pr).await {
+        match repo.pull_request_pulse(pr, &settings.wake_bots).await {
             Ok(pulse) => hear(app, &thread.id, pr, &pulse).await,
             // No network, no login, too many questions: the next look tells the same.
             Err(error) => tracing::debug!("{url} not read: {error}"),

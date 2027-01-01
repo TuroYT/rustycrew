@@ -191,6 +191,29 @@ impl Run {
         self
     }
 
+    /// Every `git` that this program starts leaves the hooks alone: with a relative
+    /// `core.hooksPath`, a branch brings its own, and they would run while it is checked out.
+    /// `git_dir` is absolute.
+    pub fn without_hooks(self, git_dir: &Path) -> Self {
+        // Nothing can be inside a file. `/dev/null` would be a folder of the drive on Windows.
+        let nowhere = git_dir.join("HEAD");
+        let mut settings = vec![("core.hooksPath", nowhere.into_os_string())];
+        settings.extend(
+            [
+                "hook.post-checkout.enabled",
+                "hook.post-merge.enabled",
+                "hook.post-index-change.enabled",
+                "hook.reference-transaction.enabled",
+            ]
+            .map(|key| (key, "false".into())),
+        );
+        let inherited = std::env::var("GIT_CONFIG_COUNT").ok();
+        let added = after_inherited(inherited.as_deref(), settings);
+        added
+            .into_iter()
+            .fold(self, |run, (key, value)| run.env(key, value))
+    }
+
     pub fn stdin(mut self, input: impl Into<Vec<u8>>) -> Self {
         self.stdin = input.into();
         self
@@ -356,6 +379,23 @@ impl Run {
         }
         text::cut(&words.join(" "), 300).to_owned()
     }
+}
+
+/// The variables that give settings to git, after those this server was started with.
+fn after_inherited(
+    count: Option<&str>,
+    settings: Vec<(&str, OsString)>,
+) -> Vec<(String, OsString)> {
+    let first = count
+        .and_then(|count| count.trim().parse().ok())
+        .unwrap_or(0usize);
+    let total = first + settings.len();
+    let mut all = vec![("GIT_CONFIG_COUNT".to_owned(), total.to_string().into())];
+    for (at, (key, value)) in (first..).zip(settings) {
+        all.push((format!("GIT_CONFIG_KEY_{at}"), key.into()));
+        all.push((format!("GIT_CONFIG_VALUE_{at}"), value));
+    }
+    all
 }
 
 pub(crate) fn failure(command: String, output: &Output) -> GitError {
@@ -584,4 +624,29 @@ pub(crate) fn silent(dir: &Path) -> Run {
     SETTINGS.iter().fold(Run::git(dir), |run, setting| {
         run.arg(OsStr::new("-c")).arg(*setting)
     })
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    #[test]
+    fn settings_come_after_the_inherited_ones() {
+        let names = |count| {
+            let added = after_inherited(count, vec![("a.b", "1".into()), ("c.d", "2".into())]);
+            let text = added.into_iter().map(|(key, value)| {
+                let value = value.into_string().unwrap();
+                format!("{}={value}", key.trim_start_matches("GIT_CONFIG_"))
+            });
+            text.collect::<Vec<_>>().join(" ")
+        };
+        let alone = "COUNT=2 KEY_0=a.b VALUE_0=1 KEY_1=c.d VALUE_1=2";
+        for count in [None, Some("0"), Some(""), Some("many"), Some("-1")] {
+            assert_eq!(names(count), alone, "{count:?}");
+        }
+        assert_eq!(
+            names(Some("3")),
+            "COUNT=5 KEY_3=a.b VALUE_3=1 KEY_4=c.d VALUE_4=2"
+        );
+    }
 }

@@ -4,6 +4,7 @@
 use crate::exec::failure;
 use crate::github::{explain, explain_missing};
 use crate::pulls::{Login, parse, parse_time};
+use crate::pulse::takes_part;
 use crate::text::cut;
 use crate::{Repo, Result, invalid};
 use rustycrew_proto::*;
@@ -12,7 +13,7 @@ use std::time::Duration;
 
 const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){\
 viewerPermission viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed \
-pullRequest(number:$number){viewerDidAuthor \
+pullRequest(number:$number){viewerDidAuthor authorAssociation \
 comments(last:30){totalCount nodes{author{__typename login}body createdAt url}}\
 reviews(last:30){totalCount nodes{author{__typename login}body state submittedAt url}}\
 reviewThreads(last:50){totalCount nodes{isResolved path line comments(first:20){totalCount nodes{author{__typename login}body createdAt url}}}}}}}";
@@ -74,6 +75,7 @@ impl Repository {
 struct Asked {
     #[serde(default)]
     viewer_did_author: bool,
+    author_association: Option<String>,
     comments: List<Comment>,
     reviews: List<Review>,
     review_threads: List<Thread>,
@@ -121,6 +123,7 @@ pub(crate) struct Conversation {
     pub truncated: bool,
     pub merge_methods: Vec<MergeMethod>,
     pub own: bool,
+    pub outside: bool,
 }
 
 impl Conversation {
@@ -200,6 +203,11 @@ fn read(json: &[u8]) -> Result<Conversation> {
     let mut told = Conversation {
         merge_methods: repository.merge_methods(),
         own: asked.viewer_did_author,
+        outside: !asked.viewer_did_author
+            && asked
+                .author_association
+                .as_deref()
+                .is_some_and(|part| !takes_part(part)),
         ..Conversation::default()
     };
     let comments = told.seen(asked.comments);
@@ -342,6 +350,21 @@ mod unit {
         let only = r#""rebaseMergeAllowed":true,"viewerPermission":"MAINTAIN","viewerDefaultMergeMethod":"MERGE","#;
         assert_eq!(methods(only), [rebase]);
         assert_eq!(methods(""), [], "unknown");
+    }
+
+    #[test]
+    fn the_work_of_a_stranger_is_marked() {
+        let outside = |fields: &str| {
+            let json = format!(
+                r#"{{"data":{{"repository":{{"pullRequest":{{{fields}"comments":{NOTHING},"reviews":{NOTHING},"reviewThreads":{NOTHING}}}}}}}}}"#
+            );
+            read(json.as_bytes()).unwrap().outside
+        };
+        assert!(outside(r#""authorAssociation":"CONTRIBUTOR","#));
+        assert!(!outside(r#""authorAssociation":"MEMBER","#));
+        assert!(!outside(
+            r#""viewerDidAuthor":true,"authorAssociation":"NONE","#
+        ));
     }
 
     #[test]

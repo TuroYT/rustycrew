@@ -446,6 +446,7 @@ pub fn pull_request_detail(now: Millis, pr: PullRequest) -> PrDetail {
         head_sha: "9f3a9c0d1e2b4a5f60718293a4b5c6d7e8f90a1b".into(),
         merge_methods: vec![MergeMethod::Squash, MergeMethod::Merge, MergeMethod::Rebase],
         own: false,
+        outside: false,
         from_fork: false,
     }
 }

@@ -139,6 +139,10 @@ pub struct PrDetail {
     /// Opened by the account of `gh`: GitHub does not let it approve its own work.
     #[serde(default)]
     pub own: bool,
+    /// Opened by somebody who is neither owner, member nor collaborator of the repository, nor
+    /// the account of `gh`. Its checks and bots wake no agent.
+    #[serde(default)]
+    pub outside: bool,
     /// Its branch is in the copy of somebody else.
     #[serde(default)]
     pub from_fork: bool,

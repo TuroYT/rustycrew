@@ -252,7 +252,8 @@ worktree on the branch of a pull request without the setup commands of the proje
 for what is new. What was told is stored by address of the pull request, after the message was accepted
 under a key made from the news: neither a restart nor a second thread repeats it. At most 5 in a row
 go out without a message of the person. Texts from GitHub only stand inside a JSON block that is announced
-as untrusted.
+as untrusted. Checks and bots are not heard on the pull request of a stranger, nor a bot that the person
+did not name. `gh pr checkout` runs with the git hooks off, since a branch can bring its own.
 
 Reads that must stay cheap on big repositories (`GitTotals`, `GitBranches`, `GitFileLines`,
 `FilesGrep`) are bounded in time, size and count, and say when they cut.

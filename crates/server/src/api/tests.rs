@@ -131,6 +131,9 @@ async fn bad_settings_are_refused_and_change_nothing() {
     type Change = Box<dyn Fn(&mut Settings)>;
     let bad: Vec<Change> = vec![
         Box::new(|s| s.branch_prefix = "bad prefix/".into()),
+        Box::new(|s| s.wake_bots = vec!["rabbit".into(), "two words".into()]),
+        Box::new(|s| s.wake_bots = vec![String::new()]),
+        Box::new(|s| s.wake_bots = vec!["a".into(); MAX_BOTS + 1]),
         Box::new(|s| s.default_config.agent = "nobody".into()),
         Box::new(|s| s.default_config.agent = "claude".into()),
         Box::new(|s| s.settle_after_days = 99_999),

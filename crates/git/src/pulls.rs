@@ -146,6 +146,7 @@ impl Repo {
                     detail.truncated |= told.truncated;
                     detail.merge_methods = told.merge_methods;
                     detail.own = told.own;
+                    detail.outside = told.outside;
                 }
                 // The comments `gh` gave are still worth showing.
                 Err(error) => detail.reviews_error = Some(error.to_string()),
@@ -417,6 +418,7 @@ fn read_detail(json: &[u8]) -> Result<PrDetail> {
         head_sha: extra.head_ref_oid,
         merge_methods: Vec::new(),
         own: false,
+        outside: false,
         from_fork: extra.is_cross_repository,
     })
 }
