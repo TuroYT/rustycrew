@@ -5,6 +5,7 @@ use super::score::{Match, Query, STRONG, find, use_factor};
 use crate::app::App;
 use crate::clock;
 use crate::commands::{CATALOG, Commands, Spec};
+use crate::fleet::rows::{Glimpse, Threads};
 use crate::new_thread::project_of;
 use crate::phone::share::Target;
 use crate::prefs::{Palette, PrefsData, Theme};
@@ -26,6 +27,7 @@ const MOST_SUGGESTIONS: usize = 3;
 const MOST_THREADS: usize = 20;
 /// Projects listed next to threads that match too.
 const MOST_PROJECTS: usize = 3;
+const MOST_ELSEWHERE: usize = 10;
 const MOST_SETTINGS: usize = 3;
 const MOST_MESSAGES: usize = 10;
 /// How many entries keep a count of their uses.
@@ -38,6 +40,8 @@ pub enum Run {
     /// Goes one step further, with the field empty.
     Page(Page),
     Thread(ThreadId),
+    /// A thread of another machine.
+    Elsewhere(String, ThreadId),
     /// Opens a thread where a message holds the words.
     Message(ThreadId, String),
     NewThread(ProjectId),
@@ -166,6 +170,8 @@ pub struct Sources {
     more: Vec<Item>,
     /// By last use.
     threads: Vec<Item>,
+    /// Threads of the other machines by last use, found by typing only.
+    elsewhere: Vec<Item>,
     open: Option<ThreadId>,
     projects: Vec<Item>,
     new_in: Vec<Item>,
@@ -217,6 +223,28 @@ fn thread_item(thread: &Thread, project: Option<&Project>, opens: u32, now: Mill
     let age = now.saturating_sub(thread.last_activity_at);
     item.weight = use_factor(age, opens, thread.pinned, thread.settled_at.is_some());
     item
+}
+
+/// The threads of another machine.
+fn elsewhere(threads: &Threads, now: Millis) -> Vec<Item> {
+    let item = |glimpse: &Glimpse| {
+        let machine = &threads.machine;
+        let key = format!("elsewhere:{machine}:{}", glimpse.id);
+        let run = Run::Elsewhere(machine.clone(), glimpse.id.clone());
+        let mut item = Item::new(key, Icon::Laptop, glimpse.title.clone(), run);
+        item.below = Below::Text(match glimpse.project.is_empty() {
+            true => threads.name.clone(),
+            false => format!("{} · {}", threads.name, glimpse.project),
+        });
+        item.keywords = vec![threads.name.clone(), glimpse.project.clone()];
+        item.keywords.extend(glimpse.branch.clone());
+        item.keywords
+            .extend(glimpse.pr.map(|number| format!("#{number}")));
+        let age = now.saturating_sub(glimpse.at);
+        item.weight = use_factor(age, 0, false, glimpse.settled);
+        item
+    };
+    threads.glimpses.iter().map(item).collect()
 }
 
 /// The commands that the palette opens itself or lists under another name.
@@ -701,6 +729,10 @@ impl Sources {
                         thread_item(thread, by_id(&thread.project_id), opens, now)
                     })
                     .collect(),
+                elsewhere: crate::fleet::get().map_or_else(Vec::new, |fleet| {
+                    let others = fleet.elsewhere();
+                    others.iter().flat_map(|one| elsewhere(one, now)).collect()
+                }),
                 open: open.map(|thread| thread.id),
                 projects: opened,
                 new_in: new_threads,
@@ -858,6 +890,10 @@ impl Sources {
                 ranked(query, &suggestions, typos).most(MOST_SUGGESTIONS),
             ),
             (t!("Threads", "Fils"), threads.most(MOST_THREADS)),
+            (
+                t!("On other machines", "Sur d’autres machines"),
+                ranked(query, &self.elsewhere, typos).most(MOST_ELSEWHERE),
+            ),
             (common::PROJECTS.get(), projects.most(most)),
             (common::SETTINGS.get(), settings(query, text)),
         ];
@@ -989,6 +1025,16 @@ mod tests {
             ],
             more: scripts(std::slice::from_ref(&shop)).collect(),
             threads: threads.collect(),
+            elsewhere: elsewhere(
+                &Threads {
+                    machine: "mac_2".into(),
+                    name: "attic".into(),
+                    glimpses: vec![
+                        Glimpse::of(&named("login", "Repair the boiler"), None, true).unwrap(),
+                    ],
+                },
+                0,
+            ),
             open: Some("bills".into()),
             projects: vec![Item::new(
                 "project:p",
@@ -999,6 +1045,27 @@ mod tests {
             new_in: new_in(std::slice::from_ref(&shop), None),
             themes: themes(&prefs, false),
             appearance: appearance(&prefs),
+        }
+    }
+
+    #[test]
+    fn threads_of_other_machines_are_found_by_typing_only() {
+        let sources = sources();
+        let is_elsewhere = |group: &Group| {
+            let mut items = group.items.iter();
+            items.any(|item| matches!(item.run, Run::Elsewhere(..)))
+        };
+        assert!(!sources.root("", &[]).iter().any(is_elsewhere));
+        for query in ["boiler", "attic"] {
+            let groups = sources.root(query, &[]);
+            let group = groups.iter().find(|group| is_elsewhere(group)).unwrap();
+            assert_eq!(group.name, "On other machines");
+            // The same id as a thread of this machine, and still another thread.
+            assert_eq!(
+                group.items[0].run,
+                Run::Elsewhere("mac_2".into(), "login".into())
+            );
+            assert_eq!(group.items[0].below, Below::Text("attic".into()));
         }
     }
 

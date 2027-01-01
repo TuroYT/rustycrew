@@ -71,6 +71,7 @@ cargo clippy -p rustycrew-web --features demo --target wasm32-unknown-unknown --
 | `welcome/` | The first visit: agents to set up, projects and recent sessions to bring in. Shown once, on an empty home page. `?demo=1&fresh=1` shows it |
 | `clock.rs`, `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Times and dates, code colours, notifications, lost connection, pairing |
 | `connect/` | The pages of a Connect server, shown when it serves the page: setup, sign-in, machines, settings. They have their own addresses (`page.rs`) and calls (`api.rs`) |
+| `fleet/` | The threads of all machines of a Connect account in one list: `mod` (one connection for each other machine, what is remembered of it), `rows` (order, search and the state of a machine), `search` (asking each machine for messages), `view`. `?demo=1&machines=1` shows it with made-up machines |
 | `remote/` | A machine opened through Connect: `line` (the encrypted session on a WebSocket), `link` (calls, files and pairing over it), `vault` (the keys of this browser, in IndexedDB), `switcher` |
 | `phone/` | The Android app around the page, when there is one: `link` (the connection), `switcher` (machines), `share` (what other apps send), `settings` (lock, updates), back, safe areas, clipboard, saving files |
 | `demo/` | The made-up server |

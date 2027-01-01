@@ -196,6 +196,8 @@ pub struct PrefsData {
     pub drawer_height: f64,
 
     // Sidebar
+    /// The threads of every machine of the account instead of those of the one on screen.
+    pub all_machines: bool,
     /// Threads under their project instead of one flat list.
     pub folder_mode: bool,
     /// Working threads get a shelf of their own.
@@ -298,6 +300,7 @@ impl Default for PrefsData {
             panel_width: 540.0,
             shared_panel_width: false,
             drawer_height: 280.0,
+            all_machines: false,
             folder_mode: false,
             working_shelf: true,
             shelves_open: BTreeSet::new(),

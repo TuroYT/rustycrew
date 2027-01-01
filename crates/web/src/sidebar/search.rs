@@ -3,6 +3,7 @@
 use super::icon::ProjectIcon;
 use crate::app::App;
 use crate::clock::Ago;
+use crate::fleet::{self, search::Elsewhere};
 use crate::fuzzy;
 use crate::palette::cursor::Cursor;
 use crate::prefs::storage;
@@ -19,14 +20,14 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 const MOST_TITLES: usize = 50;
-const MOST_HITS: u32 = 20;
-const TYPING_PAUSE: Duration = Duration::from_millis(180);
+pub const MOST_HITS: u32 = 20;
+pub const TYPING_PAUSE: Duration = Duration::from_millis(180);
 /// Message text is searched from this many letters on.
 pub const LEAST: usize = 2;
 const RECENT_KEY: &str = "recent-searches";
 const MOST_RECENT: usize = 6;
 /// Letters of a message shown under a title.
-const EXCERPT: usize = 90;
+pub const EXCERPT: usize = 90;
 
 /// How far the server is with the messages.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -44,16 +45,17 @@ pub fn search_messages(
     text: impl Fn() -> String + Send + Sync + 'static,
 ) -> RwSignal<Hits> {
     let hits = RwSignal::new(Hits::None);
-    let text = Memo::new(move |_| text().trim().to_owned());
+    // With its spaces: one more asks again.
+    let text = Memo::new(move |_| text());
     Effect::new(move || {
-        let text_now = text.get();
+        let asked = text.get();
+        let text_now = asked.trim().to_owned();
         if text_now.chars().count() < LEAST {
             hits.set(Hits::None);
             return;
         }
         hits.set(Hits::Asked);
         let ask = move || {
-            let asked = text_now.clone();
             let call = ThreadsSearch {
                 query: text_now,
                 limit: MOST_HITS,
@@ -154,7 +156,13 @@ fn search(query: &str, threads: &[(Thread, String)], hits: &[SearchHit]) -> Vec<
 
 /// Everything the user can look for, most recent first.
 fn threads(app: App) -> Vec<(Thread, String)> {
-    let filter = app.sidebar.filter.get();
+    // The projects are chosen in the list of this machine, and do not narrow the one of all.
+    let all = app.prefs.with(|prefs| prefs.all_machines)
+        && fleet::get().is_some_and(fleet::Fleet::has_others);
+    let filter = match all {
+        true => Default::default(),
+        false => app.sidebar.filter.get(),
+    };
     let mut names = app.shell.projects.with(|projects| {
         let names = projects
             .iter()
@@ -200,6 +208,8 @@ pub struct Search {
     pub on: Memo<bool>,
     hits: RwSignal<Hits>,
     found: Memo<Vec<Found>>,
+    /// The same on the other machines. Their rows come after.
+    elsewhere: Option<Elsewhere>,
     recent: RwSignal<Vec<String>>,
     cursor: Cursor,
 }
@@ -221,7 +231,9 @@ impl Search {
                 })
             })
         });
-        let cursor = Cursor::new(Signal::derive(move || found.with(Vec::len)));
+        let elsewhere = fleet::get().map(|fleet| fleet.search(move || query.get()));
+        let others = move || elsewhere.map_or(0, |others| others.found.with(Vec::len));
+        let cursor = Cursor::new(Signal::derive(move || found.with(Vec::len) + others()));
         Effect::new(move || {
             query.track();
             cursor.go(0);
@@ -233,6 +245,7 @@ impl Search {
             on,
             hits,
             found,
+            elsewhere,
             recent: RwSignal::new(storage::get_json(RECENT_KEY).unwrap_or_default()),
             cursor,
         }
@@ -254,13 +267,49 @@ impl Search {
         self.app.sidebar.query.set(String::new());
     }
 
-    fn open(self, id: ThreadId) {
+    /// Ends the search with a choice, and remembers it.
+    fn leave(self) {
         let query = self.app.sidebar.query.get_untracked();
         self.recent.update(|recent| remember(recent, &query));
         self.recent
             .with_untracked(|recent| storage::set(RECENT_KEY, recent));
         self.clear();
+    }
+
+    fn open(self, id: ThreadId) {
+        self.leave();
         self.app.router.go(Route::Thread(id));
+    }
+
+    /// Opens the row of the cursor. False when there is none.
+    fn choose(self) -> bool {
+        let at = self.cursor.get_untracked();
+        let own = self.found.with_untracked(|rows| {
+            let row = rows.get(at).map(|row| row.id.clone());
+            row.ok_or(at.saturating_sub(rows.len()))
+        });
+        match own {
+            Ok(id) => self.open(id),
+            Err(at) => {
+                let other = self.elsewhere.and_then(|others| {
+                    let found = others.found;
+                    found.with_untracked(|rows| rows.get(at).map(|found| found.row.key()))
+                });
+                let Some((machine, thread)) = other else {
+                    return false;
+                };
+                self.leave();
+                fleet::open(&machine, &thread);
+            }
+        }
+        true
+    }
+
+    /// Whether nothing was found on any machine.
+    fn is_empty(self) -> bool {
+        let others = self.elsewhere;
+        self.found.with(Vec::is_empty)
+            && others.is_none_or(|others| others.found.with(Vec::is_empty))
     }
 
     fn on_key(self, event: &web_sys::KeyboardEvent) {
@@ -269,13 +318,8 @@ impl Search {
         }
         match event.key().as_str() {
             "Enter" if !event.is_composing() => {
-                let at = self.cursor.get_untracked();
-                let row = self
-                    .found
-                    .with_untracked(|rows| rows.get(at).map(|row| row.id.clone()));
-                if let Some(id) = row {
+                if self.choose() {
                     event.prevent_default();
-                    self.open(id);
                 }
             }
             "Escape" if !event.is_composing() => {
@@ -384,7 +428,7 @@ pub fn Results(search: Search) -> impl IntoView {
             }
             .into_any(),
         ),
-        _ if search.found.with(Vec::is_empty) => {
+        _ if search.is_empty() => {
             Some(view! { <p class="search-state">{t!("No threads found", "Aucun fil trouvé")}</p> }.into_any())
         }
         _ => None,
@@ -397,10 +441,27 @@ pub fn Results(search: Search) -> impl IntoView {
             .map(|(at, row)| view! { <ResultRow search at row/> })
             .collect_view()
     };
+    let others = move || {
+        let rows = search.elsewhere?.found.get();
+        let first = search.found.with(Vec::len);
+        (!rows.is_empty()).then(|| {
+            let rows = rows.into_iter().enumerate();
+            view! {
+                <div role="group" aria-label=t!("On other machines", "Sur d’autres machines")>
+                    <div class="search-group" aria-hidden="true">{t!("On other machines", "Sur d’autres machines")}</div>
+                    {rows.map(|(at, found)| view! { <OtherRow search at=first + at found/> }).collect_view()}
+                </div>
+            }
+        })
+    };
     view! {
         <div class="search-results">
-            <div role="listbox" aria-label=t!("Threads found", "Fils trouvés") id=search.cursor.list_id()>{rows}</div>
+            <div role="listbox" aria-label=t!("Threads found", "Fils trouvés") id=search.cursor.list_id()>{rows}{others}</div>
             <div role="status">{state}</div>
+            {search.elsewhere.map(|others| view! {
+                // The line above says when nothing was found.
+                <fleet::Notes is_asking=others.is_asking missing=others.missing is_empty=Signal::stored(false)/>
+            })}
         </div>
     }
 }
@@ -451,6 +512,26 @@ fn ResultRow(search: Search, at: usize, row: Found) -> impl IntoView {
                 {words}
             </span>
             <span class="result-time tabular"><Ago at=row.at/></span>
+        </a>
+    }
+}
+
+/// A thread of another machine. It opens as another page.
+#[component]
+fn OtherRow(search: Search, at: usize, found: fleet::rows::Found) -> impl IntoView {
+    let (machine, thread) = found.row.key();
+    let settled = found.row.glimpse.settled;
+    let query = search.app.sidebar.query.get_untracked();
+    view! {
+        <a
+            class="result" class:settled=settled class:current=move || search.cursor.is_at(at)
+            role="option" tabindex="-1" draggable="false" id=search.cursor.row_id(at)
+            aria-selected=move || if search.cursor.is_at(at) { "true" } else { "false" }
+            href=crate::remote::thread_path(&machine, &thread)
+            on:pointermove=move |_| search.cursor.go(at)
+            on:mousedown=|event| event.prevent_default()
+        >
+            <fleet::FoundElsewhere query found/>
         </a>
     }
 }

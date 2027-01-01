@@ -118,6 +118,22 @@ From the app, in a few steps:
 From another browser or the Android app, sign in at the same address and choose the machine. The
 first time it asks for a code of `rustycrew pair`.
 
+### All your machines in one list
+
+With two machines or more in your account, **All machines** at the top of the sidebar lists the threads of all
+of them, those that wait for you first. The page of your account has the same list. Press the
+name of a machine to see its threads alone. A thread of another machine opens on the page of that machine.
+
+The search of the sidebar covers the other machines too, with their messages when they are online. The
+command palette finds their threads by title.
+
+Each machine still has to approve this browser once: until then the list says "Not approved here", and **Approve** leads
+to the code. A machine that is off keeps its last known threads in the list, with the time it was last
+seen. The browser remembers their titles for this, and forgets them when you sign out.
+
+This list is for browsers that go through RustyCrew Connect. The address of a single machine shows that machine
+only, and the Android app shows one machine at a time.
+
 To host your own server:
 
 1. Start the image `ghcr.io/turoyt/rustycrew-connect` behind your proxy, as

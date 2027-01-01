@@ -6,6 +6,25 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+Not tried yet: the list of all machines in a real browser, with real machines.
+
+### Added
+
+- **All machines**, in the sidebar and on the page of a Connect account, lists the threads of every machine that
+  approved this browser. Those that wait for you come first. The search of the sidebar and the command
+  palette cover the other machines too.
+- A machine that is off keeps its last known threads in that list, with the time it was last seen. One that
+  has not approved the browser, refuses browsers or does not answer says so.
+
+### Changed
+
+- RustyCrew Connect takes 160 sockets of browsers for each account instead of 64, since a page now has one
+  for each machine that is online.
+
+### Fixed
+
+- **Retry** searches the messages again when a search in the sidebar failed. It did nothing before.
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

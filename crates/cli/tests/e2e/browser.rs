@@ -495,8 +495,13 @@ async fn the_switcher_leads_from_one_machine_to_the_other() {
     let connect = Connect::start().await;
     let ada = connect.owner("ada").await;
     let ((one, old), (_two, new)) = (first.start().await, second.start().await);
-    first.add_project(&old).await;
+    let project = first.add_project(&old).await;
     second.add_project(&new).await;
+    old.call(ThreadCreate {
+        message: Some(message("count the apples")),
+        ..thread_in(&project, CLAUDE, PermissionMode::FullAccess)
+    })
+    .await;
     let mut page = chrome.open("about:blank").await;
     add(&mut page, &first, &connect).await;
     add(&mut page, &second, &connect).await;
@@ -522,12 +527,28 @@ async fn the_switcher_leads_from_one_machine_to_the_other() {
         "Object.keys(localStorage).some((k) => k.startsWith('machine/') && k.includes('draft'))";
     page.until("the draft to be kept", kept).await;
 
+    // The threads of both are in one list, which a search covers too.
+    let all = "(() => { const all = document.querySelectorAll('.fleet-scope input')[1]; all?.click(); return !!all })()";
+    page.until("the choice of all machines", all).await;
+    page.sees("count the apples").await;
+    page.picture_everywhere("fleet").await;
+    page.type_in("input[aria-label='Search threads']", "apples")
+        .await;
+    page.sees("On other machines").await;
+    // What is remembered of the other machine, for when it is away.
+    let kept = "Object.entries(localStorage).some(([k, v]) => k.endsWith('/fleet.threads') && v.includes('count the apples'))";
+    page.until("the threads to be remembered", kept).await;
+
     // One that is off from the start says so before anything else.
     one.kill().await;
     ada.sees("it offline", |machines| {
         machines.iter().any(|machine| !machine.online)
     })
     .await;
+    page.go(&format!("{}/m/{newest}/", connect.url())).await;
+    page.sees("Offline since").await;
+    page.sees("count the apples").await;
+    page.picture_everywhere("fleet-off").await;
     page.go(&format!("{}/m/{oldest}/", connect.url())).await;
     page.sees("is offline").await;
     page.sees("Last seen").await;

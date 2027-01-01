@@ -428,6 +428,7 @@ fn do_run(app: App, run: Run) {
             }
         }
         Run::Thread(id) => app.router.go(Route::Thread(id)),
+        Run::Elsewhere(machine, thread) => crate::fleet::open(&machine, &thread),
         Run::Message(id, words) => {
             app.router.go(Route::Thread(id.clone()));
             app.ui.find.set(Some((id, words)));

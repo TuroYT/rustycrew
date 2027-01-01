@@ -63,6 +63,42 @@ pub fn keys(prefix: &str) -> Vec<String> {
     keys.iter().map(|key| key[scope..].to_owned()).collect()
 }
 
+/// The same for another machine than the one on screen.
+pub fn get_json_of<T: DeserializeOwned>(machine: &str, key: &str) -> Option<T> {
+    serde_json::from_str(&kept::get(&key_of(machine, key))?).ok()
+}
+
+pub fn set_of(machine: &str, key: &str, value: &impl Serialize) {
+    if let Ok(text) = serde_json::to_string(value) {
+        kept::set(&key_of(machine, key), &text);
+    }
+}
+
+pub fn remove_of(machine: &str, key: &str) {
+    kept::remove(&key_of(machine, key));
+}
+
+/// Forgets `key` for every machine but these.
+pub fn remove_elsewhere(key: &str, machines: &[String]) {
+    let kept: Vec<String> = machines
+        .iter()
+        .map(|machine| key_of(machine, key))
+        .collect();
+    remove_raw(|stored| is_left_over(stored, key, &kept));
+}
+
+fn key_of(machine: &str, key: &str) -> String {
+    prefix_of(machine) + key
+}
+
+fn is_left_over(stored: &str, key: &str, kept: &[String]) -> bool {
+    let is_it = stored
+        .strip_prefix(MACHINE)
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(_, name)| name == key);
+    is_it && !kept.iter().any(|kept| kept == stored)
+}
+
 /// Forgets what was kept for each machine.
 pub fn forget_machines() {
     remove_raw(|key| key.starts_with(MACHINE));
@@ -169,6 +205,23 @@ mod tests {
             assert_eq!(scoped(&desk, key), key);
         }
         assert_eq!(scoped("", "x"), "x");
+    }
+
+    #[test]
+    fn one_key_is_forgotten_for_the_machines_that_left() {
+        let kept = [key_of("ab", "threads")];
+        assert!(is_left_over("machine/cd/threads", "threads", &kept));
+        assert!(is_left_over("machine/ab/threads", "threads", &[]));
+        for stays in [
+            "machine/ab/threads",
+            "machine/cd/threads.x",
+            "machine/cd/x",
+            "machine/threads",
+            "threads",
+            "",
+        ] {
+            assert!(!is_left_over(stays, "threads", &kept), "{stays}");
+        }
     }
 
     #[test]
