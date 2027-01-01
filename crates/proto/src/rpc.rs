@@ -149,6 +149,10 @@ rpcs! {
     write ThreadDelete { id: ThreadId, delete_worktree: bool } -> ();
     /// New thread holding the conversation up to and including `turn_id`.
     write ThreadFork { id: ThreadId, turn_id: TurnId } -> Thread;
+    /// Opens a side conversation about the thread: it knows what was said there, works in the
+    /// same folder, and neither interrupts the thread nor adds to it. `message` is sent right
+    /// away.
+    write ThreadSide { id: ThreadId, message: Option<MessageInput> } -> Thread;
     read ThreadsArchived {} -> Vec<Thread>;
     /// Matches titles, branches and message text, archived threads excluded.
     read ThreadsSearch { query: String, limit: u32 } -> Vec<SearchHit>;
@@ -176,6 +180,13 @@ rpcs! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         within_ms: Option<u64>,
     } -> ();
+    /// Puts a secret that was pasted in a message in a private file of the server, and gives its
+    /// path. It is deleted after a day, or with the thread.
+    write SecretKeep {
+        /// `None` for a thread that has not started.
+        thread_id: Option<ThreadId>,
+        value: SecretText,
+    } -> String;
     write QueueEdit { thread_id: ThreadId, id: QueuedId, message: MessageInput } -> ();
     /// Puts the message right before another one, or last.
     write QueueMove { thread_id: ThreadId, id: QueuedId, before: Option<QueuedId> } -> ();
@@ -249,6 +260,24 @@ rpcs! {
     /// Pull requests of the project's repository whose title or number matches `query`,
     /// newest first. An empty query lists the open ones.
     private PrSearch { project_id: ProjectId, query: String, limit: u32 } -> Vec<PrSummary>;
+    /// Merges it on GitHub. `head` is the commit the person saw: with a newer one it is refused.
+    /// Keeps the branch, here and there.
+    write PrMerge { thread_id: ThreadId, number: u64, method: MergeMethod, head: String } -> ();
+    /// Writes in its conversation. At most [`MAX_PR_TEXT`] characters.
+    write PrCommentAdd { thread_id: ThreadId, number: u64, body: String } -> ();
+    /// Only an approval can do without a text. `head` as in [`PrMerge`].
+    write PrReviewAdd {
+        thread_id: ThreadId,
+        number: u64,
+        verdict: PrVerdict,
+        body: String,
+        head: String,
+    } -> ();
+    /// Switches the folder of the thread to the branch of a pull request, forks included.
+    write PrCheckout { thread_id: ThreadId, number: u64 } -> GitStatus;
+    /// A new thread in a new worktree, on the branch of a pull request. No setup command of the
+    /// project runs there: they would run code that nobody here has read.
+    write PrThread { project_id: ProjectId, number: u64 } -> Thread;
     /// Stops a push, a pull, a pull request creation or a clone that is running.
     write GitCancel { target: GitTarget } -> bool;
 
@@ -267,6 +296,8 @@ rpcs! {
     /// What a picture, video or sound file is, before it is loaded. Its bytes come from
     /// `GET /api/threads/{id}/media`.
     private FileMedia { thread_id: ThreadId, path: String } -> MediaInfo;
+    /// How many pages a PDF has. Their pictures come from `GET /api/threads/{id}/pdf`.
+    private PdfInfo { thread_id: ThreadId, path: String } -> PdfPages;
     /// Fails with `Conflict` when the file no longer matches `version`. `None` creates it.
     write FileWrite { thread_id: ThreadId, path: String, text: String, version: Option<String> } -> String;
     /// Searches the text of the files git would list: `.gitignore` is respected.
@@ -287,6 +318,8 @@ rpcs! {
     write EditorOpen { folder: FolderRef, editor: String, path: Option<String>, line: Option<u32> } -> ();
     /// Skills the agent offers in this project, and the user's own.
     private SkillsList { project_id: ProjectId, agent: Option<AgentId> } -> Vec<Skill>;
+    /// The MCP servers and skills that an agent starts with, in a project or in any.
+    private AgentToolsGet { agent: AgentId, project_id: Option<ProjectId> } -> AgentTools;
     /// Repositories on the machine that are not projects yet. Reads, never changes.
     private ProjectsScan {} -> Vec<RepoCandidate>;
     /// Conversations that agents keep on the machine and that were not started here.
@@ -320,6 +353,13 @@ rpcs! {
     write TerminalInput { id: TerminalId, data: String } -> ();
     write TerminalResize { id: TerminalId, cols: u16, rows: u16 } -> ();
     write TerminalClose { id: TerminalId } -> ();
+
+    // The machine of the server
+    read AwakeGet {} -> Awake;
+    /// What the last look found. It asks nobody.
+    read UpdateGet {} -> UpdateStatus;
+    /// Asks GitHub for the latest release now.
+    write UpdateCheck {} -> UpdateStatus;
 
     // The browser of a thread
     private BrowserHostGet {} -> BrowserHost;
@@ -359,6 +399,17 @@ rpcs! {
     /// Changes only what the patch names.
     write SettingsSave { changes: SettingsPatch } -> Settings;
     write AgentsRefresh {} -> Vec<AgentInfo>;
+    /// What the server can do to install, sign in or update an agent. Changes nothing.
+    private AgentSetupGet { agent: AgentId } -> AgentSetup;
+    /// Does it in a terminal of the project, where the person follows it. The server chooses the
+    /// command; one that runs already is returned. The agents are checked again once it ends.
+    write AgentSetupRun {
+        agent: AgentId,
+        action: SetupAction,
+        project_id: ProjectId,
+        cols: u16,
+        rows: u16,
+    } -> TerminalInfo;
     /// Looks for the data of T3 Code on this machine.
     private ImportFind {} -> ImportSource;
     /// What T3 Code was set up with, next to what is set here. Changes nothing. Without a
@@ -447,6 +498,9 @@ pub struct ThreadPatch {
     #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<Option<Millis>>,
     pub auto_settle: Option<bool>,
+    /// See [`Thread::watch_pull_request`]. `Some(None)` follows the settings again.
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub watch_pull_request: Option<Option<bool>>,
 }
 
 /// Tells `null` from a missing field.

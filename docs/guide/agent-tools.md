@@ -19,7 +19,7 @@ stop them like any other.
 - An agent gets no more rights than its own thread has. A **Supervised** thread cannot start one
   with **Full access**.
 - While its thread plans, what it starts or schedules plans too, and it cannot message or stop a
-  thread that does not plan. An agent without a plan mode, such as Codex, then gets no work from it.
+  thread that does not plan. An agent without a plan mode then gets no work from it.
 - It cannot answer approvals, neither its own nor those of another thread. Those come to you.
 - One thread has at most 8 unfinished threads below it, and there are at most 3 levels. The runs of
   a scheduled task that it made count too: when there is no place, the run waits.
@@ -31,6 +31,13 @@ To take the tools away from all agents, turn off **Give agents the RustyCrew too
 
 The tools whose name begins with `preview_` use the [built-in browser](browser.md). They have a setting of
 their own, **Agents may use the browser**.
+
+## Secrets
+
+When an agent needs a password or a key, it can ask for it with `request_secret`. A card shows at
+the end of the conversation, with the name of the secret and the reason. What you type there does not
+go into the conversation: [Threads](threads.md#secrets) says what becomes of it. While the tools are
+off, agents cannot ask this way.
 
 ## The tools
 
@@ -51,5 +58,6 @@ Values in bold are required. This list is made from the program.
 | `schedule_create` | Sends a prompt on a schedule: to a new thread each time (default), or to an existing thread with thread_id (this thread's own id works). A thread's schedule never has more rights than this thread. | `agent`, `base_branch`, `effort`, `enabled`, `every_minutes`, `isolation`, `mode`, `model`, **`name`**, `plan`, `project_id`, **`prompt`**, `recurrence`, `thread_id`, `title` |
 | `schedule_list` | Lists every schedule with its next run and the last error. | none |
 | `schedule_delete` | Deletes a schedule made by this thread or by a thread it started. The threads it ran in stay. | **`schedule_id`** |
+| `request_secret` | Asks the person for a password, an API key or a token on a private card, outside the conversation. You get the path of a file that holds it, readable for 24 hours, and never the secret itself. Never ask for a secret in chat. While the status is waiting, call again with the same name. | **`name`**, **`reason`**, `timeout_seconds` |
 
 <!-- end of tools -->

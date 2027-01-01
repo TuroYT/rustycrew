@@ -27,7 +27,7 @@ Not every agent has every mode:
 | | Claude Code | Codex | ACP agents |
 |---|---|---|---|
 | Supervised | yes | yes | yes |
-| Auto-accept edits | yes | no | yes |
+| Auto-accept edits | yes | yes | yes |
 | Auto | yes | yes | no |
 | Full access | yes | yes | yes |
 
@@ -35,6 +35,10 @@ These modes are the agents' own. RustyCrew passes your choice on and shows what 
 does not put them in a sandbox. Codex brings one: outside of **Full access** it may write in
 the folder of the thread only. For an ACP agent, RustyCrew answers the permission requests
 that the agent sends, so an agent that does not ask is not held back.
+
+Codex has no mode of its own for **Auto-accept edits**. It asks about every change, and RustyCrew
+says yes when all the files are in the folder of the thread. It still asks you about a file outside of
+it, and about `.git`, `.codex` and `.agents`.
 
 ## Approvals
 
@@ -63,6 +67,30 @@ press its number (`Alt` and the number while you are in the field), or type an a
 own. With several questions, **Next question** and
 **Previous** go through them, and **Submit answers** sends them all.
 
+## Secrets
+
+An agent that needs a password, an API key or a token can ask for it on a card of its own. Type or
+paste the secret and press **Give secret**, or **Decline**. A private key of several lines can be pasted
+whole.
+
+- The secret goes to a file on the machine that only your user can read. The agent is given the path
+  of the file. The conversation, the database and the log do not get the secret.
+- The file is deleted after 24 hours, or with the thread.
+- The card closes when the turn ends. If you need time to find the key, decline and give it later.
+- The agent can read the file, or it would be of no use. It is told not to print it. If it does so
+  anyway, the secret shows in the conversation like any other output.
+
+RustyCrew also looks for keys in what you write. When your message holds one, a line above the field
+says so, and nothing is sent before you choose:
+
+- **Secure and send** puts the key in such a file, and its path in the message instead.
+- **Send as is** leaves the message alone. The key then stays in the conversation.
+
+The answers you type to questions are checked the same way. It knows the keys of common providers, private
+keys, and values after a name such as `API_KEY=`. It cannot know every key, and it does not look into
+attached files. Until you secure it, a pasted key is also in the unsent message that this browser
+keeps.
+
 ## Plans
 
 Turn on **Plan first** in the model menu, press `Alt+P`, or send `/plan`. The agent reads the
@@ -73,7 +101,19 @@ code and proposes a plan without changing anything. On the card you then choose:
 
 The **…** menu of the plan copies it, downloads it as Markdown or saves it in the workspace.
 
-Codex has no plan mode.
+Until you start the work, RustyCrew holds the agent back, also in **Auto-accept edits**, **Auto** and
+**Full access**:
+
+- **Claude Code**: commands that only read, such as `ls`, `rg` or `git log`, go through. Everything that
+  could change something asks you first, even if a rule in your Claude settings allows it: file changes,
+  every command that RustyCrew does not know as harmless, tools of MCP servers, and every script of
+  [Code Mode](agents.md#code-mode).
+- **Codex**: its sandbox lets it write nowhere, and it asks you to step out of it. What you allowed for the
+  session asks again. A command that a rule of your own Codex configuration allows still runs, because
+  Codex does not tell anyone.
+- **ACP agents**: only reading and searching in the folder of the thread goes without a question.
+
+With Codex, a message that you send while the plan waits counts as a request for changes.
 
 ## Write while the agent works
 
@@ -89,6 +129,28 @@ so their messages always wait in the queue.
 
 A queued message can be moved, edited, removed or sent now. `Ctrl+Shift+Enter` sends the first
 one at once.
+
+## Ask on the side
+
+Type `/side` and a question, such as `/side why two queues?`. The answer comes in a tab beside the
+thread. The agent there knows what was said in the thread so far, and the thread does not stop, does
+not wait and does not see any of it. Files and notes attached to the message go with the question.
+
+There are two more ways in: **+**, then **Side conversation**, in the right panel, and **Ask on the
+side** over the words you select in an answer.
+
+- Write on in the tab: a side conversation has its own message field, approvals and model.
+- **Add to thread** puts the last question and answer in the message field of the thread. Nothing
+  goes to the agent there until you send it.
+- Closing the tab keeps the conversation. It is listed under **Side conversations** in the thread
+  details. It is not in the list of threads nor in the search.
+- It works in the same folder as the thread, with the same permissions, and in plan mode if the
+  thread is. An agent that may write files can change them from there too, and no snapshot is taken:
+  **Go back** does not undo those changes.
+- It is archived, moved and deleted with its thread. It cannot be forked, and has no side
+  conversation of its own.
+
+It does not open while the worktree of the thread is being made. Try again once it is ready.
 
 ## Subagents and workflows
 
@@ -182,12 +244,30 @@ In the message field:
 | `/` | a command of the agent or of RustyCrew |
 | `#` | a pull request of the repository |
 
+### Commands of Codex
+
+| Command | What it does |
+|---|---|
+| `/compact` | Summarizes the conversation to free up context |
+| `/goal` and what you want | Gives Codex a goal. It begins one turn after another until the goal is reached |
+| `/goal` | Shows the goal and how far it is |
+| `/goal pause`, `/goal resume` | Stops after the turn that runs, and goes on |
+| `/goal clear` | Removes the goal |
+
+They wait for the end of the turn that runs. To stop a goal at once, press **Stop**: that pauses it
+too. It is also paused when you change the permission mode or turn on plan mode, and when the server was
+restarted. Send `/goal resume` to go on. A goal uses your limits until it is reached, so keep an eye on
+it. There are no goals in plan mode.
+
+### Commands of RustyCrew
+
 RustyCrew's own commands:
 
 | Command | What it does |
 |---|---|
 | `/new` | Starts a new thread in this project |
 | `/fork` | Forks from the last response |
+| `/side` | Opens a [side conversation](#ask-on-the-side); `/side why this file?` asks at once. `/btw` does the same |
 | `/clear` | Starts a fresh session; earlier messages stay visible, but the agent no longer sees them |
 | `/plan` | Plan mode for this message |
 | `/model` | Switches the model, also by name: `/model opus` |
@@ -210,7 +290,8 @@ A thread moves by itself between the parts of the sidebar:
 
 - **Pinned** threads stay on top.
 - **Working** groups those whose agent is busy.
-- **Snoozed** threads come back at the time you chose, or earlier if they need you.
+- **Snoozed** threads come back at the time you chose, or earlier if they need you. The choices of
+  the snooze menu are yours to set, in **Settings > Threads > Snooze options**.
 - **Settled** threads are the ones you are done with. A thread settles after 7 days without
   activity, when its pull request is merged or closed, or when you press **Settle**. Your next
   message brings it back.

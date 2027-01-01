@@ -6,6 +6,7 @@
 //! search should find is declared in [`index`].
 
 pub mod about;
+mod add_agent;
 pub mod agents;
 pub mod appearance;
 pub mod archive;
@@ -22,9 +23,12 @@ pub mod index;
 pub mod keyboard;
 pub mod projects;
 pub mod save;
+pub mod setup;
 pub mod shortcuts;
+pub mod snooze_options;
 pub mod swatches;
 pub mod threads;
+pub mod tools;
 
 use crate::app::{App, use_app};
 use crate::layout::{Crumb, RouteModal};
@@ -74,6 +78,7 @@ const GROUPS: [(Text, bool, &[Section]); 5] = [
         true,
         &[
             Section::Providers,
+            Section::Tools,
             Section::Threads,
             Section::ScheduledTasks,
         ],
@@ -103,6 +108,7 @@ fn icon(section: Section) -> Icon {
         Section::Diffs => Icon::FileDiff,
         Section::Keybindings => Icon::Keyboard,
         Section::Providers => Icon::Bot,
+        Section::Tools => Icon::Wrench,
         Section::Threads => Icon::MessagesSquare,
         Section::ScheduledTasks => Icon::CalendarClock,
         Section::Projects => Icon::PanelsTopLeft,
@@ -131,6 +137,7 @@ fn page(section: Section) -> AnyView {
         Section::Diffs => view! { <appearance::Diffs/> }.into_any(),
         Section::Keybindings => view! { <keyboard::Keyboard/> }.into_any(),
         Section::Providers => view! { <agents::Agents/> }.into_any(),
+        Section::Tools => view! { <tools::Tools/> }.into_any(),
         Section::Threads => view! { <threads::Threads/> }.into_any(),
         Section::ScheduledTasks => view! { <crate::schedules::Schedules/> }.into_any(),
         Section::Projects => view! { <projects::Projects/> }.into_any(),

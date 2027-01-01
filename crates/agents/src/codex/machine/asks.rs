@@ -4,10 +4,14 @@ use super::*;
 
 impl Machine {
     pub(super) fn respond(&mut self, request_id: &str, answer: RequestAnswer) {
+        if self.decide_plan(request_id, &answer) {
+            return;
+        }
         // Codex may have stopped waiting meanwhile.
         let Some(ask) = self.asks.remove(request_id) else {
             return;
         };
+        let answer = self.remember(ask.grants, answer);
         let (response, feedback) = decide(&ask.kind, answer);
         let text = feedback.filter(|text| !text.trim().is_empty());
         let turn = self.turn.as_ref().and_then(|turn| turn.id.clone());
@@ -48,6 +52,7 @@ impl Machine {
         &mut self,
         id: Value,
         kind: AskKind,
+        grants: Vec<String>,
         item_key: Option<String>,
         body: RequestBody,
     ) {
@@ -56,7 +61,7 @@ impl Machine {
             self.emit(AgentEvent::TurnStarted);
         }
         let key = id.to_string();
-        self.asks.insert(key.clone(), Ask { id, kind });
+        self.asks.insert(key.clone(), Ask { id, kind, grants });
         self.emit(AgentEvent::Request {
             id: key,
             item_key,
@@ -66,7 +71,8 @@ impl Machine {
 
     /// The row the request is about, when it was shown.
     pub(super) fn row_of(&self, params: &Value) -> Option<String> {
-        Self::row_key(params).filter(|key| self.rows.contains_key(key) || self.has_child_row(key))
+        Self::row_key(params)
+            .filter(|key| self.rows.contains_key(key) || self.child_call(key).is_some())
     }
 
     pub(super) fn command_approval(&mut self, id: Value, params: &Value) {
@@ -88,6 +94,9 @@ impl Machine {
             }
             (None, _) => ("shell", ToolKind::Command, items::command_title(command)),
         };
+        // Codex keeps a command that is allowed for the conversation to the sandbox it was
+        // allowed in, so this one is its own to remember.
+        let session = can_allow_session(params) && !self.is_planning();
         let body = RequestBody::Approval {
             tool: tool.to_owned(),
             kind,
@@ -95,22 +104,31 @@ impl Machine {
             reason: reason(params),
             input: asked_command(params),
             changes: Vec::new(),
-            can_allow_session: can_allow_session(params),
+            can_allow_session: session,
             can_allow_project: false,
         };
-        let kind = AskKind::Decision {
-            session: can_allow_session(params),
-        };
         let item_key = self.row_of(params);
-        self.ask(id, kind, item_key, body);
+        self.ask(
+            id,
+            AskKind::Decision { session },
+            Vec::new(),
+            item_key,
+            body,
+        );
     }
 
     pub(super) fn file_approval(&mut self, id: Value, params: &Value) {
+        let grants = self.patch_grants(params);
+        if self.accepts_patch(params) || self.is_granted(&grants) {
+            return self.reply(id, Ok(json!({ "decision": "accept" })));
+        }
+        let session = can_allow_session(params) && !grants.is_empty() && !self.is_planning();
         let item_key = self.row_of(params);
-        let changes = match item_key.as_ref().and_then(|key| self.rows.get(key)) {
-            Some(Row::Tool(call)) => call.changes.clone(),
-            _ => Vec::new(),
-        };
+        let changes = item_key.as_ref().and_then(|key| match self.rows.get(key) {
+            Some(Row::Tool(call)) => Some(call.changes.clone()),
+            _ => Some(self.child_call(key)?.changes.clone()),
+        });
+        let changes = changes.unwrap_or_default();
         // The wider right is always named, first: the words of Codex must not hide it.
         let grant = params["grantRoot"].as_str().map(|root| {
             format!(
@@ -126,13 +144,10 @@ impl Machine {
             reason,
             input: Value::Null,
             changes,
-            can_allow_session: can_allow_session(params),
+            can_allow_session: session,
             can_allow_project: false,
         };
-        let kind = AskKind::Decision {
-            session: can_allow_session(params),
-        };
-        self.ask(id, kind, item_key, body);
+        self.ask(id, AskKind::Decision { session }, grants, item_key, body);
     }
 
     /// Codex asks before an MCP tool runs, in the words of an MCP server asking for
@@ -146,8 +161,18 @@ impl Machine {
         if params["mode"] != "form" || meta["codex_approval_kind"] != "mcp_tool_call" || !plain {
             return self.reply(id, Ok(json!({ "action": "decline", "content": null })));
         }
-        let server = params["serverName"].as_str().unwrap_or("mcp");
-        let tool = meta["tool_name"].as_str().unwrap_or("tool");
+        let named = |name: &'_ Value| {
+            let name = name.as_str().filter(|name| !name.trim().is_empty());
+            name.map(str::to_owned)
+        };
+        let (server, tool) = (named(&params["serverName"]), named(&meta["tool_name"]));
+        // Without both names, nothing tells this tool from another one.
+        let grants: Vec<String> = match (&server, &tool) {
+            (Some(server), Some(tool)) => vec![format!("tool:{}", json!([server, tool]))],
+            _ => Vec::new(),
+        };
+        let server = server.as_deref().unwrap_or("mcp");
+        let tool = tool.as_deref().unwrap_or("tool");
         let name = meta["tool_title"]
             .as_str()
             .filter(|title| !title.trim().is_empty());
@@ -156,6 +181,10 @@ impl Machine {
             Value::Array(modes) => modes.iter().any(|mode| mode == "session"),
             _ => false,
         };
+        if self.is_granted(&grants) {
+            return self.reply(id, Ok(json!({ "action": "accept", "content": null })));
+        }
+        let persist = persist && !grants.is_empty() && !self.is_planning();
         let body = RequestBody::Approval {
             tool: format!("mcp__{server}__{tool}"),
             kind: ToolKind::Mcp,
@@ -166,10 +195,22 @@ impl Machine {
             can_allow_session: persist,
             can_allow_project: false,
         };
-        self.ask(id, AskKind::ToolCall { persist }, None, body);
+        let grants = if persist { grants } else { Vec::new() };
+        self.ask(id, AskKind::ToolCall { persist }, grants, None, body);
     }
 
     pub(super) fn permissions_approval(&mut self, id: Value, params: &Value) {
+        let wanted = &params["permissions"];
+        // Relative places in it are taken from the folder.
+        let is_told = params["cwd"].as_str().is_some_and(|cwd| !cwd.is_empty())
+            && wanted.as_object().is_some_and(|wanted| !wanted.is_empty());
+        let grants = match is_told {
+            true => vec![format!("rights:{}", json!([params["cwd"], wanted]))],
+            false => Vec::new(),
+        };
+        if self.is_granted(&grants) {
+            return self.reply(id, Ok(json!({ "permissions": wanted, "scope": "turn" })));
+        }
         let body = RequestBody::Approval {
             tool: "permissions".to_owned(),
             kind: ToolKind::Other,
@@ -177,12 +218,12 @@ impl Machine {
             reason: reason(params),
             input: params["permissions"].clone(),
             changes: Vec::new(),
-            can_allow_session: true,
+            can_allow_session: !grants.is_empty() && !self.is_planning(),
             can_allow_project: false,
         };
         let kind = AskKind::Permissions(params["permissions"].clone());
         let item_key = self.row_of(params);
-        self.ask(id, kind, item_key, body);
+        self.ask(id, kind, grants, item_key, body);
     }
 
     pub(super) fn questions(&mut self, id: Value, params: &Value) {
@@ -203,6 +244,7 @@ impl Machine {
         self.ask(
             id,
             AskKind::Questions(ids),
+            Vec::new(),
             item_key,
             RequestBody::Questions { questions },
         );
@@ -232,6 +274,8 @@ pub(super) fn decide(kind: &AskKind, answer: RequestAnswer) -> (Value, Option<St
             };
             return (answered(ids, &answers), None);
         }
+        // Never comes here: the server keeps it.
+        RequestAnswer::Secret { .. } => return (cancelled(kind), None),
     };
     let response = match kind {
         AskKind::Decision { session: wide } => {
@@ -242,8 +286,9 @@ pub(super) fn decide(kind: &AskKind, answer: RequestAnswer) -> (Value, Option<St
             };
             json!({ "decision": decision })
         }
+        // What holds for longer is remembered here, never by Codex.
         AskKind::Permissions(permissions) if allowed => {
-            json!({ "permissions": permissions, "scope": if session { "session" } else { "turn" } })
+            json!({ "permissions": permissions, "scope": "turn" })
         }
         AskKind::ToolCall { persist } => {
             let meta = (allowed && session && *persist).then(|| json!({ "persist": "session" }));

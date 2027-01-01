@@ -159,6 +159,8 @@ pub fn Footer(turn: TurnId, reply: Option<Arc<Row>>, apart: bool) -> impl IntoVi
             })
             .map(|(word, kind)| view! { <Badge kind small=true>{word}</Badge> })
     };
+    // A side conversation is about its thread, and has none of its own to go on in.
+    let can_fork = !chat.app.commands.is_beside();
     view! {
         <footer class="turn-footer" class:always=apart>
             <Changed turn/>
@@ -167,11 +169,13 @@ pub fn Footer(turn: TurnId, reply: Option<Arc<Row>>, apart: bool) -> impl IntoVi
                 <span class="quiet">
                     <CopyButton label=t!("Copy message", "Copier le message") text=read/>
                     <Show when=move || chat.can_act()>
-                        <IconButton
-                            icon=Icon::GitFork label=t!("Fork from this response", "Créer un fork depuis cette réponse") kind=Kind::GhostMuted size=Size::Xs
-                            disabled=forking attr:aria-busy=move || forking.get().then_some("true")
-                            on:click=move |_| fork(chat, id.get_value(), forking)
-                        />
+                        {can_fork.then(|| view! {
+                            <IconButton
+                                icon=Icon::GitFork label=t!("Fork from this response", "Créer un fork depuis cette réponse") kind=Kind::GhostMuted size=Size::Xs
+                                disabled=forking attr:aria-busy=move || forking.get().then_some("true")
+                                on:click=move |_| fork(chat, id.get_value(), forking)
+                            />
+                        })}
                         <IconButton
                             icon=Icon::Reply label=t!("Reply to this response", "Répondre à cette réponse") kind=Kind::GhostMuted size=Size::Xs
                             on:click=move |_| quote(chat, &read())
@@ -222,10 +226,11 @@ fn Changed(turn: Memo<Option<Turn>>) -> impl IntoView {
 
 /// Starts the next message with what is answered to.
 pub fn quote(chat: Chat, text: &str) {
-    crate::composer::insert(chat.app, &quoted(text));
+    crate::composer::insert_in(chat.app, &chat.id(), &quoted(text));
 }
 
-fn quoted(text: &str) -> String {
+/// Words of a conversation, as Markdown quotes them, with room for what is said of them.
+pub(crate) fn quoted(text: &str) -> String {
     let lines: Vec<String> = text
         .trim()
         .lines()

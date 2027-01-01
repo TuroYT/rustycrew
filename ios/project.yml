@@ -1,0 +1,152 @@
+# Read by XcodeGen, which writes RustyCrew.xcodeproj: run scripts/ios-prepare.sh first.
+name: RustyCrew
+options:
+  minimumXcodeGenVersion: 2.40.0
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+configFiles:
+  Debug: Signing.xcconfig
+  Release: Signing.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    GENERATE_INFOPLIST_FILE: false
+    ENABLE_USER_SCRIPT_SANDBOXING: true
+    # The core is built for Apple's own chips only.
+    EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
+
+targets:
+  RustyCrew:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Kit
+      - Generated/RustyCrewCore.swift
+      - path: Generated/web
+        type: folder
+        buildPhase: resources
+      - path: Generated/licences
+        type: folder
+        buildPhase: resources
+      - path: ../android/app/src/main/res/font/atkinson_next.ttf
+        buildPhase: resources
+      - path: ../android/app/src/main/res/font/atkinson_mono.ttf
+        buildPhase: resources
+    info:
+      path: Generated/App-Info.plist
+      properties:
+        CFBundleDisplayName: RustyCrew
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, fr]
+        RustyCrewGroup: group.$(RUSTYCREW_ID)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UIAppFonts: [atkinson_next.ttf, atkinson_mono.ttf]
+        UILaunchScreen:
+          UIColorName: Page
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: $(RUSTYCREW_ID).pair
+            CFBundleURLSchemes: [rustycrew]
+        # Also in the two InfoPlist.strings, which the system shows.
+        NSCameraUsageDescription: To scan the pairing code, and to take a picture for a message.
+        NSMicrophoneUsageDescription: To dictate a message.
+        NSFaceIDUsageDescription: To unlock RustyCrew, if you turn on its lock.
+        NSLocalNetworkUsageDescription: To reach your machines on your own network.
+        # Machines answer over plain HTTP on the user's network. The core connects by itself and
+        # encrypts what it sends; the web view loads nothing from the network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    entitlements:
+      path: Generated/App.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(RUSTYCREW_ID)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(RUSTYCREW_ID)
+        PRODUCT_NAME: RustyCrew
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        OTHER_LDFLAGS: -lc++
+    dependencies:
+      - framework: Generated/RustyCrewCore.xcframework
+        embed: false
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+      - target: RustyCrewShare
+
+  RustyCrewShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ShareExtension
+      - Kit
+    info:
+      path: Generated/Share-Info.plist
+      properties:
+        CFBundleDisplayName: RustyCrew
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, fr]
+        RustyCrewGroup: group.$(RUSTYCREW_ID)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+    entitlements:
+      path: Generated/Share.entitlements
+      properties:
+        com.apple.security.application-groups: [group.$(RUSTYCREW_ID)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(RUSTYCREW_ID).share
+        APPLICATION_EXTENSION_API_ONLY: true
+
+  RustyCrewTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [AppTests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(RUSTYCREW_ID).tests
+        GENERATE_INFOPLIST_FILE: true
+    dependencies:
+      - target: RustyCrew
+
+schemes:
+  RustyCrew:
+    build:
+      targets:
+        RustyCrew: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [RustyCrewTests]
+    archive:
+      config: Release

@@ -1,6 +1,7 @@
 //! End to end over a real port, with a temporary data folder.
 
 mod media;
+mod pdf;
 mod peer;
 
 use super::*;
@@ -127,6 +128,8 @@ impl TestServer {
             dictation: Default::default(),
             counting: Default::default(),
             resets: Default::default(),
+            awake: Default::default(),
+            updates: Default::default(),
             machine: rustycrew_peer::MachineSecret::generate().unwrap(),
             config,
         });
@@ -639,7 +642,7 @@ async fn sockets_need_a_session_and_our_own_origin() {
         panic!("the first frame must be Hello")
     };
     assert_eq!(hello.protocol, PROTOCOL_VERSION);
-    assert_eq!(hello.agents.len(), 4);
+    assert_eq!(hello.agents.len(), 5);
 }
 
 #[tokio::test]

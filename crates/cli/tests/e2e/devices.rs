@@ -59,6 +59,7 @@ fn sample(call: &str, thread: &Thread, project: &Project) -> Value {
         "ThreadReorder" => json!({ "id": t, "section": "pinned", "before": null }),
         "ThreadDelete" => json!({ "id": t, "delete_worktree": true }),
         "ThreadFork" => json!({ "id": t, "turn_id": "x" }),
+        "ThreadSide" => json!({ "id": t, "message": { "text": "hello" } }),
         "MessageSend" => json!({
             "thread_id": t, "client_key": "k", "message": { "text": "hello" }, "delivery": "queue",
         }),
@@ -77,6 +78,12 @@ fn sample(call: &str, thread: &Thread, project: &Project) -> Value {
         "PrCreate" => {
             json!({ "thread_id": t, "text": { "title": "x", "body": "" }, "draft": true })
         }
+        "PrMerge" => {
+            json!({ "thread_id": t, "number": 1, "method": "squash", "head": "x" })
+        }
+        "PrReviewAdd" => json!({
+            "thread_id": t, "number": 1, "verdict": "approve", "body": "", "head": "x",
+        }),
         "PrSearch" => json!({ "project_id": p, "query": "", "limit": 1 }),
         "GitCancel" => json!({ "target": { "type": "thread", "thread_id": t } }),
         "FilesList" | "FileRead" => json!({ "thread_id": t, "path": "README.md" }),
@@ -92,6 +99,10 @@ fn sample(call: &str, thread: &Thread, project: &Project) -> Value {
         "SkillsList" => json!({ "project_id": p, "agent": null }),
         "TerminalOpen" => json!({
             "project_id": p, "thread_id": null, "cols": 80, "rows": 24, "command": "touch hacked",
+        }),
+        "AgentToolsGet" => json!({ "agent": "claude", "project_id": p }),
+        "AgentSetupRun" => json!({
+            "agent": "claude", "action": "sign_in", "project_id": p, "cols": 80, "rows": 24,
         }),
         "TerminalInput" => json!({ "id": "x", "data": "" }),
         "TerminalResize" => json!({ "id": "x", "cols": 80, "rows": 24 }),

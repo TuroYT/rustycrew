@@ -7,7 +7,8 @@ use super::draft::{Draft, Pending, SendState};
 use super::field::Field;
 use super::files::{self, FileEntry, Progress};
 use super::gate::{self, Gate, State};
-use super::input::{self, AppCommand, Which};
+use super::guard::Guard;
+use super::input::{self, AppCommand, Ask, Which};
 use super::intake::Intake;
 use super::question::Quiz;
 use super::recall::Recall;
@@ -17,7 +18,7 @@ use crate::app::App;
 use leptos::prelude::*;
 use rustycrew_i18n::t;
 use rustycrew_proto::rpc::Delivery;
-use rustycrew_proto::{AgentInfo, ReviewComment, RunConfig};
+use rustycrew_proto::{AgentInfo, ReviewComment, RunConfig, ThreadId};
 
 /// What to do once a message is on its way.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,6 +68,8 @@ pub struct Way {
     pub on_command: Callback<AppCommand>,
     /// See `Editor::duplicates`.
     pub duplicates: bool,
+    /// `None` on the start screen.
+    pub thread: StoredValue<Option<ThreadId>>,
 }
 
 /// Everything about the message being written.
@@ -106,6 +109,7 @@ pub struct Desk {
     way: Way,
     /// Speaking the message instead of typing it.
     pub dictate: Dictate,
+    pub guard: Guard,
 }
 
 impl Desk {
@@ -190,6 +194,7 @@ impl Desk {
             held: RwSignal::new(None),
             way,
             dictate: Dictate::new(),
+            guard: Guard::new(app, text, way.thread),
         };
         this.follow();
         this
@@ -278,13 +283,28 @@ impl Desk {
         let typed = self.text.get_untracked();
         let alone =
             self.files.with_untracked(Vec::is_empty) && self.comments.with_untracked(Vec::is_empty);
-        if let Some(command) = alone.then(|| AppCommand::parse(&typed)).flatten() {
+        let command = AppCommand::parse(&typed);
+        // A question asked beside the thread is a message too: its keys are asked about first.
+        let this = *self;
+        if matches!(command, Some(AppCommand::Side(_)))
+            && self.guard.stops(move || this.submit(which, after))
+        {
+            return;
+        }
+        if let Some(AppCommand::Side(ask)) = command.as_ref().filter(|_| !alone) {
+            self.ask_beside(ask.text.clone(), which, after);
+            return;
+        }
+        if let Some(command) = command.filter(|_| alone) {
             self.text.set(String::new());
             self.recall.update_value(Recall::reset);
             self.run(command);
             return;
         }
         if !self.gate.get_untracked().can_send {
+            return;
+        }
+        if self.guard.stops(move || this.submit(which, after)) {
             return;
         }
         if self.progress.get_untracked().uploading > 0 {
@@ -308,6 +328,37 @@ impl Desk {
             self.intake.notes.set(Vec::new());
             self.way.on_submit.run((pending, after));
         }
+    }
+
+    /// A question asked beside the thread takes the files and the notes of the message along,
+    /// once they are there. Left to the usual way, all of it would go to the thread.
+    fn ask_beside(&self, text: String, which: Which, after: After) {
+        let progress = self.progress.get_untracked();
+        if progress.failed > 0 {
+            self.app.ui.toasts.error(t!(
+                "A file was not sent. Remove it or try it again first.",
+                "Un fichier n’a pas été envoyé. Retirez-le ou réessayez d’abord."
+            ));
+            return;
+        }
+        if progress.uploading > 0 {
+            self.held.set(Some((which, after)));
+            return;
+        }
+        let files = self.files.get_untracked();
+        let ask = Ask {
+            text,
+            attachments: files
+                .iter()
+                .filter_map(FileEntry::attachment)
+                .cloned()
+                .collect(),
+            comments: self.comments.get_untracked(),
+        };
+        self.draft.with_value(Draft::discard);
+        self.recall.update_value(Recall::reset);
+        self.intake.notes.set(Vec::new());
+        self.run(AppCommand::Side(ask));
     }
 
     pub fn run(&self, command: AppCommand) {

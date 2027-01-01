@@ -524,7 +524,11 @@ pub fn thread_choices(
     project_name: impl Fn(&Thread) -> String,
     current: Option<&ThreadId>,
 ) -> Vec<(ThreadId, String)> {
-    let mut live: Vec<&Thread> = threads.iter().filter(|t| t.archived_at.is_none()).collect();
+    let mut live: Vec<&Thread> = threads
+        .iter()
+        // A side conversation is no place for scheduled work, which its thread would not see.
+        .filter(|t| t.archived_at.is_none() && !t.is_side())
+        .collect();
     live.sort_by_key(|t| std::cmp::Reverse(t.last_activity_at));
     let mut choices: Vec<(ThreadId, String)> = live
         .into_iter()

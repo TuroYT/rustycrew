@@ -52,6 +52,48 @@ async fn greets_and_answers() {
 }
 
 #[tokio::test]
+async fn servers_and_skills_of_the_settings_reach_claude_code() {
+    let world = World::new();
+    let mut spec = spec(&world);
+    spec.tools = tooling();
+    let mut client = Client::start(spec).await;
+    let status = client.say("status").await;
+    assert!(
+        status
+            .ends_with(" docs=[npx -y a b] web=[https://x/?k=s3cret] without=old skill-off=review"),
+        "{status}"
+    );
+}
+
+#[tokio::test]
+async fn a_new_process_gets_the_servers_again() {
+    let world = World::new();
+    let mut spec = spec(&world);
+    spec.launch
+        .env
+        .insert("RUSTYCREW_FAKE_OLD".into(), "1".into());
+    spec.tools = tooling();
+    let Reach::Program { args, .. } = &mut spec.tools.servers[0].how else {
+        unreachable!()
+    };
+    args[1] = "${HOME} $${A:-b}".into();
+    spec.tools.warnings = vec!["Careful.".into()];
+    let mut client = Client::start(spec).await;
+    for effort in ["low", "high"] {
+        let mode = PermissionMode::Supervised;
+        client.send(configure(None, Some(effort), mode)).await;
+        let status = client.say("status").await;
+        assert!(status.contains(&format!("effort={effort}")), "{status}");
+        assert!(
+            status.ends_with(" docs=[npx -y ${HOME} $${A:-b}] web=[https://x/?k=s3cret] without=old skill-off=review"),
+            "{status}"
+        );
+    }
+    let warned = (NoticeLevel::Warning, "Careful.".to_owned());
+    assert_eq!(notices(&client), [warned]);
+}
+
+#[tokio::test]
 async fn usage_is_per_turn() {
     let world = World::new();
     let mut spec = spec(&world);
@@ -231,6 +273,38 @@ async fn an_approved_plan_changes_the_mode() {
     assert_eq!(client.ended().await.status, TurnStatus::Completed);
     assert!(world.file("notes.md").is_some());
     assert!(client.say("status").await.contains("mode=acceptEdits"));
+}
+
+#[tokio::test]
+async fn plan_mode_asks_even_when_a_rule_of_the_user_allows_the_command() {
+    let world = World::new();
+    let mut spec = spec(&world);
+    spec.plan = true;
+    spec.mode = PermissionMode::FullAccess;
+    spec.launch
+        .env
+        .insert("RUSTYCREW_FAKE_ALLOWED".into(), "1".into());
+    let mut client = Client::start(spec).await;
+    client.prompt("run `touch made.txt`").await;
+    let (id, body) = client.request().await;
+    let RequestBody::Approval { title, .. } = body else {
+        panic!("{body:?}");
+    };
+    assert_eq!(title, "touch made.txt");
+    client
+        .respond(&id, RequestAnswer::Deny { feedback: None })
+        .await;
+    client.ended().await;
+    assert!(world.file("made.txt").is_none());
+
+    // What only looks goes on without a question.
+    assert!(client.say("run `echo fine`").await.contains("Done."));
+    // Out of plan mode, the rule counts again.
+    client
+        .send(configure(None, None, PermissionMode::Supervised))
+        .await;
+    client.say("run `touch made.txt`").await;
+    assert!(world.file("made.txt").is_some());
 }
 
 #[tokio::test]

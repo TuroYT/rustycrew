@@ -36,6 +36,10 @@ fn place(when: &str) -> Option<&'static str> {
         "modalOpen && !editableFocus" => "with settings or usage open",
         // not translated
         "usagePageOpen" | "usagePageOpen && !editableFocus" => "on the usage page",
+        // not translated
+        "usagePageOpen && !isMac" => "on the usage page, Windows and Linux",
+        // not translated
+        "usagePageOpen && isMac" => "on the usage page, on a Mac",
         "!modalOpen && !terminalFocus && !browserFocus && (!editableFocus || composerFocus && composerEmpty)" =>
         {
             // not translated

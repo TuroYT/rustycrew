@@ -62,6 +62,7 @@ pub fn Machines(me: Signal<Option<Me>>) -> impl IntoView {
                         children=move |named| view! { <MachineRow first=named machines remove/> }
                     />
                 </Block>
+                <crate::fleet::Home list=follow/>
                 <Block title={t!("Add a machine", "Ajouter une machine")} description={t!("Run this command on the machine to add.", "Lancez cette commande sur la machine à ajouter.")}>
                     <div class="srow-plain connect-form">
                         <LinkCommand/>

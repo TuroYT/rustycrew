@@ -290,8 +290,13 @@ pub fn QuestionDrawer(
             quiz.timer.set_value(timer);
         }
     };
+    let commands = crate::app::use_app().commands;
     let keys = window_event_listener(leptos::ev::keydown, move |event| {
         if event.default_prevented() || event.is_composing() || folded.get_untracked() {
+            return;
+        }
+        // A side conversation may be asking too.
+        if !commands.take(&event) {
             return;
         }
         let place = crate::commands::focus();

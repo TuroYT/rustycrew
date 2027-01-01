@@ -1,6 +1,10 @@
-//! What a person can turn on for every start of Claude Code: its browser, and Code Mode.
+//! What a person can turn on for every start of Claude Code: its browser, and Code Mode. And what
+//! it can start without: MCP servers and skills.
 
-use crate::{ClaudeExtras, Launch};
+use crate::{
+    ClaudeExtras, Launch,
+    tooling::{Tooling, merge},
+};
 use serde_json::{Map, Value, json};
 use std::{
     path::{Path, PathBuf},
@@ -42,15 +46,34 @@ pub(super) fn apply(
         OwnSettings::None => turn_on(settings),
         OwnSettings::Text(at, mut own) => {
             turn_on(&mut own);
-            let flag = if launch.args[at].starts_with("--settings=") {
-                "--settings="
-            } else {
-                ""
-            };
-            launch.args[at] = format!("{flag}{}", Value::Object(own));
+            write_out(&mut launch.args[at], own);
         }
         OwnSettings::File => {}
     }
+}
+
+/// Names the servers and skills to start without, in the one `--settings` that counts.
+pub(super) fn leave_out(tools: &Tooling, launch: &mut Launch, settings: &mut Map<String, Value>) {
+    let off = tools.claude_settings();
+    if off.is_empty() {
+        return;
+    }
+    match OwnSettings::of(&launch.args) {
+        OwnSettings::None => merge(settings, off),
+        OwnSettings::Text(at, mut own) => {
+            merge(&mut own, off);
+            write_out(&mut launch.args[at], own);
+        }
+        OwnSettings::File => {}
+    }
+}
+
+fn write_out(arg: &mut String, settings: Map<String, Value>) {
+    let flag = match arg.starts_with("--settings=") {
+        true => "--settings=",
+        false => "",
+    };
+    *arg = format!("{flag}{}", Value::Object(settings));
 }
 
 fn turn_on(settings: &mut Map<String, Value>) {
@@ -96,7 +119,7 @@ impl OwnSettings {
 }
 
 /// What keeps an extra from working and is known before the start.
-pub(super) fn obstacles(extras: ClaudeExtras, own: &[String]) -> Vec<String> {
+pub(super) fn obstacles(extras: ClaudeExtras, tools: &Tooling, own: &[String]) -> Vec<String> {
     let mut found = Vec::new();
     if extras.chrome && !connects_browser(extras, own) {
         found.push(
@@ -108,6 +131,9 @@ pub(super) fn obstacles(extras: ClaudeExtras, own: &[String]) -> Vec<String> {
         found.push(format!(
             "Code Mode is turned on, but the arguments of this provider name a settings file, and Claude Code takes only one. Add \"{CODE_MODE}\": \"1\" to the \"env\" block of that file."
         ));
+    }
+    if !tools.claude_settings().is_empty() && matches!(OwnSettings::of(own), OwnSettings::File) {
+        found.push("The MCP servers and skills that you turned off stay on: the arguments of this provider name a settings file, and Claude Code takes only one.".to_owned());
     }
     found
 }
@@ -272,7 +298,14 @@ mod tests {
         assert_eq!((launch.args, args), (words(&["--verbose"]), words(&["-p"])));
         assert_eq!(launch.env[CODE_MODE], "0");
         assert_eq!(settings, json!({ "fastMode": true }));
-        assert!(obstacles(ClaudeExtras::default(), &words(&["--settings", "f"])).is_empty());
+        assert!(
+            obstacles(
+                ClaudeExtras::default(),
+                &Tooling::default(),
+                &words(&["--settings", "f"])
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -281,8 +314,8 @@ mod tests {
         for own in ["--chrome", "--no-chrome"] {
             assert_eq!(applied(CHROME, &[own]).1, ["-p"], "{own}");
         }
-        assert!(obstacles(CHROME, &words(&["--chrome"])).is_empty());
-        let told = obstacles(CHROME, &words(&["--no-chrome"]));
+        assert!(obstacles(CHROME, &Tooling::default(), &words(&["--chrome"])).is_empty());
+        let told = obstacles(CHROME, &Tooling::default(), &words(&["--no-chrome"]));
         assert!(told.len() == 1 && told[0].contains("--no-chrome"));
         // Chrome alone has no part in the settings.
         assert_eq!(applied(CHROME, &[]).2, json!({ "fastMode": true }));
@@ -336,13 +369,50 @@ mod tests {
             &["--settings", "[]"],
         ] {
             assert_eq!(applied(SCRIPTS, own).0.args, own);
-            let told = obstacles(SCRIPTS, &words(own));
+            let told = obstacles(SCRIPTS, &Tooling::default(), &words(own));
             assert!(told.len() == 1 && told[0].contains(CODE_MODE), "{own:?}");
-            assert!(obstacles(CHROME, &words(own)).is_empty());
+            assert!(obstacles(CHROME, &Tooling::default(), &words(own)).is_empty());
         }
         for own in [&["--settings"][..], &["--settings-x", "f"], &["settings"]] {
-            assert!(obstacles(SCRIPTS, &words(own)).is_empty(), "{own:?}");
+            assert!(
+                obstacles(SCRIPTS, &Tooling::default(), &words(own)).is_empty(),
+                "{own:?}"
+            );
         }
+    }
+
+    #[test]
+    fn what_is_turned_off_joins_the_settings_that_count() {
+        let tools = Tooling {
+            servers_off: vec!["old".into()],
+            skills_off: vec!["review".into()],
+            ..Tooling::default()
+        };
+        let left = |own: &[&str]| {
+            let (mut launch, _, _) = applied(ClaudeExtras::default(), own);
+            let mut settings = Map::new();
+            leave_out(&tools, &mut launch, &mut settings);
+            (launch.args, Value::Object(settings))
+        };
+        let off = json!({
+            "deniedMcpServers": [{ "serverName": "old" }], "skillOverrides": { "review": "off" },
+        });
+        assert_eq!(left(&[]), (Vec::new(), off));
+        let (args, settings) = left(&[r#"--settings={"skillOverrides":{"x":"off"}}"#]);
+        assert_eq!(settings, json!({}));
+        let own = args[0].strip_prefix("--settings=").unwrap();
+        let own: Value = serde_json::from_str(own).unwrap();
+        assert_eq!(
+            own["skillOverrides"],
+            json!({ "x": "off", "review": "off" })
+        );
+        assert_eq!(own["deniedMcpServers"][0]["serverName"], "old");
+
+        assert_eq!(left(&["--settings", "f.json"]).0, ["--settings", "f.json"]);
+        let none = ClaudeExtras::default();
+        let told = obstacles(none, &tools, &words(&["--settings", "f.json"]));
+        assert!(told.len() == 1 && told[0].contains("stay on"), "{told:?}");
+        assert!(obstacles(none, &tools, &[]).is_empty());
     }
 
     #[test]

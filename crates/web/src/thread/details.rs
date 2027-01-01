@@ -9,6 +9,7 @@ mod workspace;
 
 use crate::app::{App, use_app};
 use crate::panel::git::{ChangesRow, GitActions};
+use crate::panel::side::Sides;
 use crate::prefs::DetailsItem;
 use crate::ui::{Glyph, Icon, MenuButton, MenuEntry, ScrollFade};
 use leptos::html;
@@ -195,7 +196,7 @@ fn Block(
         DetailsItem::GitActions => view! { <GitActions thread_id=thread_id()/> }.into_any(),
         DetailsItem::Changes => view! { <ChangesRow thread_id=thread_id()/> }.into_any(),
         DetailsItem::Automations => view! { <Automations id/> }.into_any(),
-        DetailsItem::Lineage => view! { <Lineage id/> }.into_any(),
+        DetailsItem::Lineage => view! { <Lineage id/><Sides id/> }.into_any(),
         DetailsItem::Tasks => view! { <Tasks id/> }.into_any(),
         DetailsItem::Usage => view! { <Usage id/> }.into_any(),
         DetailsItem::Context => view! { <Context id/> }.into_any(),

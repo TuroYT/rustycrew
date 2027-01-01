@@ -101,6 +101,24 @@ press the button for it, under **Settings > General > This phone**.
 
 In the app, choose **Scan a code** and scan the one that **Create link** or `rustycrew pair` shows.
 
+## With the iPhone and iPad app
+
+It does the same as the Android app, except for notifications and updates: Apple allows both only to makers with a
+paid account, which RustyCrew does not have. For the same reason there is no file to install. You build
+the app yourself, with a Mac and a free Apple account, as
+[its page](https://github.com/TuroYT/rustycrew/blob/main/ios/README.md) tells, and again every 7 days.
+It needs iOS 18. So far it has only run in the simulator of GitHub's machines, never on a real device.
+
+1. In the app, choose **Scan a code** and scan the one that **Create link** or `rustycrew pair` shows. Do not
+   use the camera app of the iPhone for it: it opens the link in Safari, which uses up the code.
+2. iOS asks whether RustyCrew may find devices on your network. Allow it and try again if the first try fails. The
+   answer is under **Settings > Privacy & Security > Local Network**.
+
+A link works too: copy it, then press **Paste a link**.
+
+To send text or files from another app, press **Share** there and choose RustyCrew. Then open RustyCrew,
+which asks for the machine and the thread.
+
 ## From anywhere, without Tailscale
 
 RustyCrew Connect is meant for that. It is a relay in one container on a server with a domain name.
@@ -115,8 +133,24 @@ From the app, in a few steps:
 3. On the phone, create an account or sign in, then press **Add machine**.
 4. The computer asks you to confirm. Press **Link machine**, then open the machine from the phone.
 
-From another browser or the Android app, sign in at the same address and choose the machine. The
+From another browser or one of the apps, sign in at the same address and choose the machine. The
 first time it asks for a code of `rustycrew pair`.
+
+### All your machines in one list
+
+With two machines or more in your account, **All machines** at the top of the sidebar lists the threads of all
+of them, those that wait for you first. The page of your account has the same list. Press the
+name of a machine to see its threads alone. A thread of another machine opens on the page of that machine.
+
+The search of the sidebar covers the other machines too, with their messages when they are online. The
+command palette finds their threads by title.
+
+Each machine still has to approve this browser once: until then the list says "Not approved here", and **Approve** leads
+to the code. A machine that is off keeps its last known threads in the list, with the time it was last
+seen. The browser remembers their titles for this, and forgets them when you sign out.
+
+This list is for browsers that go through RustyCrew Connect. The address of a single machine shows that machine
+only, and the Android app shows one machine at a time.
 
 To host your own server:
 

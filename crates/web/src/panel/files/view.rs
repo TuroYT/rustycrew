@@ -4,6 +4,7 @@ use super::crumbs::Breadcrumbs;
 use super::edit::File;
 use super::folders::Folders;
 use super::media::MediaView;
+use super::pdf::PdfView;
 use super::source::SourceView;
 use super::table::Table;
 use super::text::{Preview, preview, size};
@@ -19,7 +20,7 @@ use crate::thread::markdown::Markdown;
 use crate::ui::{Button, Icon, IconButton, Kind, Size, Spinner};
 use leptos::prelude::*;
 use rustycrew_i18n::{common, t, tf};
-use rustycrew_proto::{FileContent, FolderRef, media_kind};
+use rustycrew_proto::{FileContent, FolderRef, is_pdf, media_kind};
 use std::sync::Arc;
 
 /// How the content is shown.
@@ -57,6 +58,7 @@ fn name(path: &str) -> &str {
 pub fn FileView(folders: Folders, path: String, explorer: RwSignal<bool>) -> impl IntoView {
     match media_kind(&path) {
         Some(kind) => view! { <MediaView folders path kind explorer/> }.into_any(),
+        None if is_pdf(&path) => view! { <PdfView folders path explorer/> }.into_any(),
         None => view! { <TextView folders path explorer/> }.into_any(),
     }
 }

@@ -78,14 +78,20 @@ pub struct Continuation {
     pub open_in: Option<SessionHolder>,
 }
 
+/// The variable that moves the folder of an account, and the name that folder has in the home
+/// of the user without it. `None` for agents that keep their sign-in in a way of their own.
+pub fn account_folder(driver: Driver) -> Option<(&'static str, &'static str)> {
+    match driver {
+        Driver::Claude => Some(("CLAUDE_CONFIG_DIR", ".claude")),
+        Driver::Codex => Some(("CODEX_HOME", ".codex")),
+        _ => None,
+    }
+}
+
 impl Source {
     /// `None` for agents whose files are not known.
     pub fn of(launch: &Launch) -> Option<Self> {
-        let (variable, folder) = match launch.driver {
-            Driver::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
-            Driver::Codex => ("CODEX_HOME", ".codex"),
-            _ => return None,
-        };
+        let (variable, folder) = account_folder(launch.driver)?;
         let named = match launch.env.get(variable) {
             Some(named) => Some(PathBuf::from(named)),
             None => std::env::var_os(variable).map(PathBuf::from),
@@ -95,6 +101,11 @@ impl Source {
             .or_else(|| Some(std::env::home_dir()?.join(folder)))?;
         let driver = launch.driver;
         Some(Self { driver, root })
+    }
+
+    /// The folder of the account: its sign-in, its configuration and its conversations.
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// Every conversation, the one used last first.

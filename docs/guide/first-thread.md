@@ -13,7 +13,7 @@ your browser and at least one agent is installed.
 ## The first visit
 
 The first time a device opens a server without any project, RustyCrew shows which agents it
-found: Claude Code, Codex, OpenCode and Gemini CLI. One that is missing has a **Set up**
+found: Claude Code, Codex, OpenCode, Gemini CLI and GitHub Copilot. One that is missing has a **Set up**
 button, one that is signed out has **Sign in**. Both show what to run in a terminal on the
 computer of the server. Do that, then press **Check again**. One agent that says **Ready** is
 enough. **Start without an agent** lets you look around first.

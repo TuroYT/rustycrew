@@ -1,5 +1,6 @@
 //! Against real git, in temporary folders.
 
+mod actions;
 mod branches;
 mod changes;
 mod checkpoints;

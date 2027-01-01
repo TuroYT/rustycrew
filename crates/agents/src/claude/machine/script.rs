@@ -1,27 +1,51 @@
-//! The scripts of Code Mode. The stream has the calls that a script makes and never the
-//! script itself, which only the hooks around it tell.
+//! What the hooks around a call tell: the folder of a command, what plan mode has to ask about,
+//! and the scripts of Code Mode. The stream has the calls that a script makes and never the
+//! script itself.
 
 use super::Machine;
-use crate::claude::tools::{self, SCRIPT};
+use crate::claude::{
+    guard,
+    tools::{self, SCRIPT},
+};
 use serde_json::{Value, json};
 
 impl Machine {
     pub(super) fn hooks() -> Value {
         json!({
-            "PreToolUse": [
-                { "matcher": super::SHELLS, "hookCallbackIds": ["folder"] },
-                { "matcher": SCRIPT, "hookCallbackIds": ["script"] },
-            ],
+            // Every call, also of a tool that nobody heard of: see `guard`.
+            "PreToolUse": [{ "hookCallbackIds": ["call"] }],
             "PostToolUse": [{ "matcher": SCRIPT, "hookCallbackIds": ["script"] }],
         })
     }
 
-    pub(super) fn hook(&mut self, call: &Value) {
+    /// What to answer. Nothing leaves the decision to the permissions, as without a hook.
+    pub(super) fn hook(&mut self, call: &Value) -> Value {
+        self.note_call(call);
+        if call["hook_event_name"] == "PostToolUse" {
+            return json!({});
+        }
+        let folder = call["cwd"].as_str().map(|folder| self.root.shorten(folder));
+        let at_root = folder.as_deref() == Some(".");
+        match guard::objection(call, self.config.plan, at_root) {
+            Some(why) => json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "ask",
+                    "permissionDecisionReason": why,
+                },
+            }),
+            None => json!({}),
+        }
+    }
+
+    fn note_call(&mut self, call: &Value) {
         let Some(id) = call["tool_use_id"].as_str() else {
             return;
         };
-        if call["tool_name"] != SCRIPT {
-            return self.note_folder(id, call);
+        match call["tool_name"].as_str() {
+            Some(SCRIPT) => {}
+            Some(name) if super::SHELLS.contains(&name) => return self.note_folder(id, call),
+            _ => return,
         }
         let parent = match call["agent_id"].as_str() {
             None => None,

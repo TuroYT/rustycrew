@@ -34,6 +34,15 @@ pub struct Settings {
     pub settle_after_days: u32,
     /// Settle a thread once its pull request is merged or closed.
     pub settle_on_merge: bool,
+    /// Wake the agent of every thread whose pull request needs work. A thread can say otherwise.
+    pub watch_pull_requests: bool,
+    /// What wakes it: a failed check, and a review or a comment.
+    pub wake_on_checks: bool,
+    pub wake_on_reviews: bool,
+    /// Logins of the bots whose reviews wake it. Others are not heard.
+    pub wake_bots: Vec<String>,
+    /// The choices of the snooze menu. It may be empty: a date of one's own stays.
+    pub snooze_presets: Vec<SnoozePreset>,
     /// Models the user starred, in the order they were added.
     pub favorite_models: Vec<FavoriteModel>,
     /// Give agents the RustyCrew tools (list threads, delegate work, schedule).
@@ -41,10 +50,16 @@ pub struct Settings {
     /// The browser that threads share with their agents.
     pub browser: BrowserSettings,
     pub dictation: DictationSettings,
+    /// Keep the machine from sleeping while an agent works.
+    pub keep_awake: bool,
+    /// Ask GitHub once a day whether there is a newer RustyCrew.
+    pub check_updates: bool,
     /// Shell for terminals. Empty uses the login shell.
     pub shell: String,
     /// Agents besides the built-in ones, and overrides of the built-in ones.
     pub agents: BTreeMap<AgentId, AgentSettings>,
+    /// MCP servers given to every agent, by name. Those of the agents' own files are not here.
+    pub mcp_servers: BTreeMap<String, McpServer>,
     /// The old form of the shortcuts: command name to shortcut, e.g. `palette.open` to
     /// `mod+k`, empty string unbinds. Clients receive it empty, with its content moved to
     /// `keybinding_rules`; a save that still carries one is moved there too.
@@ -53,6 +68,17 @@ pub struct Settings {
     /// condition. A command starting with `-` removes earlier rules, see [`Keybinding`].
     /// Clients save the whole list.
     pub keybinding_rules: Vec<Keybinding>,
+}
+
+/// Most names in [`Settings::wake_bots`].
+pub const MAX_BOTS: usize = 20;
+
+/// The login of an account on GitHub, as the API writes it: a bot has no `[bot]` at its end.
+pub fn is_login(text: &str) -> bool {
+    (1..=100).contains(&text.len())
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 impl Default for Settings {
@@ -76,12 +102,20 @@ impl Default for Settings {
             commit_instructions: String::new(),
             settle_after_days: 7,
             settle_on_merge: true,
+            watch_pull_requests: false,
+            wake_on_checks: true,
+            wake_on_reviews: true,
+            wake_bots: Vec::new(),
+            snooze_presets: SnoozePreset::defaults(),
             favorite_models: Vec::new(),
             agent_tools: true,
             browser: BrowserSettings::default(),
             dictation: DictationSettings::default(),
+            keep_awake: true,
+            check_updates: true,
             shell: String::new(),
             agents: BTreeMap::new(),
+            mcp_servers: BTreeMap::new(),
             keybindings: BTreeMap::new(),
             keybinding_rules: Vec::new(),
         }
@@ -126,6 +160,16 @@ impl Settings {
                 agent.args.iter_mut().for_each(|v| *v = HIDDEN.into());
             }
         }
+        for server in shown.mcp_servers.values_mut() {
+            let secrets = server.env.values_mut().chain(server.headers.values_mut());
+            secrets.for_each(|v| *v = HIDDEN.into());
+            if access == Access::ReadOnly {
+                server.args.iter_mut().for_each(|v| *v = HIDDEN.into());
+                if !server.url.is_empty() {
+                    server.url = HIDDEN.into();
+                }
+            }
+        }
         shown
     }
 
@@ -133,22 +177,33 @@ impl Settings {
     /// A hidden variable that is not stored is dropped.
     pub fn keep_hidden(mut self, stored: &Self) -> Self {
         for (id, agent) in &mut self.agents {
-            let known = stored.agents.get(id);
-            agent.env.retain(|name, value| {
-                if value != HIDDEN {
-                    return true;
-                }
-                match known.and_then(|a| a.env.get(name)) {
-                    Some(real) => {
-                        value.clone_from(real);
-                        true
-                    }
-                    None => false,
-                }
-            });
+            put_back(
+                &mut agent.env,
+                stored.agents.get(id).map(|known| &known.env),
+            );
+        }
+        for (name, server) in &mut self.mcp_servers {
+            let known = stored.mcp_servers.get(name);
+            put_back(&mut server.env, known.map(|known| &known.env));
+            put_back(&mut server.headers, known.map(|known| &known.headers));
         }
         self
     }
+}
+
+fn put_back(values: &mut BTreeMap<String, String>, known: Option<&BTreeMap<String, String>>) {
+    values.retain(|name, value| {
+        if value != HIDDEN {
+            return true;
+        }
+        match known.and_then(|known| known.get(name)) {
+            Some(real) => {
+                value.clone_from(real);
+                true
+            }
+            None => false,
+        }
+    });
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -184,6 +239,10 @@ pub struct AgentSettings {
     /// Have Claude Code write scripts that make several tool calls. Only for
     /// [`Driver::Claude`].
     pub code_mode: bool,
+    /// MCP servers that the agent starts without, by name.
+    pub mcp_off: Vec<String>,
+    /// Skills that it starts without, by [`crate::ToolSkill::key`].
+    pub skills_off: Vec<String>,
 }
 
 impl Default for AgentSettings {
@@ -198,6 +257,8 @@ impl Default for AgentSettings {
             extra_models: Vec::new(),
             chrome: false,
             code_mode: false,
+            mcp_off: Vec::new(),
+            skills_off: Vec::new(),
         }
     }
 }
@@ -312,6 +373,32 @@ mod tests {
             );
             assert_eq!(json.contains("--key=abc"), access == Access::Full);
         }
+    }
+
+    #[test]
+    fn secrets_of_mcp_servers_stay_on_the_server() {
+        let server = McpServer {
+            args: vec!["--key=abc".into()],
+            env: [("TOKEN".to_owned(), "s3cret".to_owned())].into(),
+            url: "https://example.com/?key=abc".into(),
+            headers: [("X-Key".to_owned(), "s3cret".to_owned())].into(),
+            ..McpServer::default()
+        };
+        let mut stored = Settings::default();
+        stored.mcp_servers.insert("docs".into(), server);
+        for access in [Access::Full, Access::ReadOnly] {
+            let shown = serde_json::to_string(&stored.for_client(access)).unwrap();
+            assert!(shown.contains("TOKEN") && !shown.contains("s3cret"));
+            assert_eq!(shown.contains("abc"), access == Access::Full);
+        }
+        let mut sent = stored.for_client(Access::Full);
+        assert_eq!(sent.clone().keep_hidden(&stored), stored);
+        // Another name has no stored value to take over.
+        let moved = sent.mcp_servers.remove("docs").unwrap();
+        sent.mcp_servers.insert("other".into(), moved);
+        let saved = sent.keep_hidden(&stored);
+        let other = &saved.mcp_servers["other"];
+        assert!(other.env.is_empty() && other.headers.is_empty());
     }
 
     #[test]

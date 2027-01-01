@@ -12,7 +12,7 @@ use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::PrDetailGet;
 use rustycrew_proto::{CheckState, CheckStatus, Millis, PrState, PullRequest, Thread, ThreadId};
 
-fn mark(label: Label) -> MarkState {
+pub fn mark(label: Label) -> MarkState {
     match label {
         Label::Approval | Label::Input => MarkState::Waiting,
         Label::SettingUp | Label::Working | Label::Waiting => MarkState::Working,
@@ -23,7 +23,7 @@ fn mark(label: Label) -> MarkState {
     }
 }
 
-fn tone(label: Label) -> &'static str {
+pub fn tone(label: Label) -> &'static str {
     match label {
         Label::Approval | Label::Input => "status-label turn",
         Label::Limited => "status-label warning",
@@ -35,7 +35,7 @@ fn tone(label: Label) -> &'static str {
 }
 
 /// When what the label says began.
-fn since(thread: &Thread) -> Millis {
+pub fn since(thread: &Thread) -> Millis {
     let started = thread.turn_started_at.or(thread.last_user_message_at);
     started.unwrap_or(thread.last_activity_at)
 }

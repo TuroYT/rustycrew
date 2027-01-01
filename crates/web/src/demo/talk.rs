@@ -3,6 +3,7 @@
 use super::*;
 
 const REVERT_WHILE_BUSY: &str = "Stop the agent before going back.";
+const SIDE_OF_A_SIDE: &str = "A side conversation has no side conversation of its own.";
 const FORK_WHILE_BUSY: &str =
     "The agent is still working on this message. Fork the thread when it is done.";
 
@@ -182,6 +183,48 @@ impl Demo {
         }
         self.start_thread(fork.clone(), turns, items);
         ok(fork)
+    }
+
+    /// A conversation beside a thread. Nothing is added to the thread.
+    pub(super) fn side(
+        self: &Rc<Self>,
+        now: Millis,
+        id: &ThreadId,
+        message: Option<MessageInput>,
+    ) -> Answer {
+        let main = self.thread(id)?;
+        if main.is_side() {
+            return Err(conflict(SIDE_OF_A_SIDE));
+        }
+        let asked = message.as_ref().map(|message| message.text.trim());
+        let title = asked.filter(|asked| !asked.is_empty());
+        let mut side = Thread::new(
+            self.unique("side").into(),
+            main.project_id.clone(),
+            title.unwrap_or("Side conversation"),
+            main.config.clone().for_another_thread(),
+            main.workspace.clone(),
+            now,
+        );
+        side.origin = Some(ThreadOrigin {
+            kind: OriginKind::Side,
+            thread_id: Some(main.id),
+        });
+        let side_id = side.id.clone();
+        self.start_thread(side, Vec::new(), Vec::new());
+        if let Some(message) = message {
+            self.send(&side_id, message, Delivery::Queue)?;
+        }
+        ok(self.thread(&side_id)?)
+    }
+
+    /// The side conversations of a thread.
+    pub(super) fn sides(&self, id: &ThreadId) -> Vec<ThreadId> {
+        let views = self.views.borrow();
+        let ours = views
+            .values()
+            .filter(|view| view.thread.beside() == Some(id));
+        ours.map(|view| view.thread.id.clone()).collect()
     }
 
     pub(super) fn running_turn(&self, id: &ThreadId) -> Option<Turn> {

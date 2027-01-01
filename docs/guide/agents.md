@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: Install and sign in to Claude Code, Codex, OpenCode, Gemini CLI or any ACP agent, choose a model, and fix what goes wrong.
+description: Install and sign in to Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot or any ACP agent, choose a model, and fix what goes wrong.
 group: Work
 order: 11
 ---
@@ -21,9 +21,64 @@ takes up to 20 seconds and sends nothing to a model.
 | Codex | `codex app-server` | its own JSON-RPC protocol |
 | OpenCode | `opencode acp` | Agent Client Protocol |
 | Gemini CLI | `gemini --acp` | Agent Client Protocol |
+| GitHub Copilot | `copilot --acp` | Agent Client Protocol |
 | One you add | the command you give | Agent Client Protocol |
 
+## Install, sign in and update
+
+The page of a provider has the buttons **Install**, **Sign in** and **Update**, when they make sense for
+its state. The command that each one runs is written under it. A button opens a terminal in RustyCrew
+where the command runs, so you see what it does and answer its questions. When it ends, RustyCrew
+checks the providers again.
+
+- **Install** downloads the official installer of Claude Code, Codex or OpenCode and runs it as the user
+  that runs the server. Gemini CLI, and OpenCode on Windows, come from npm, which must be there.
+- **Sign in** runs the sign-in of the agent. RustyCrew does not see your password. Gemini CLI has none: start
+  `gemini` in a terminal and choose there.
+- **Update** asks the agent to update itself. Gemini CLI is updated the way it was installed.
+
+From another device, the sign-in of Codex shows a code to type on its website, because its usual page
+opens only on the computer of the server. A device that may only watch has none of these buttons, and
+neither does a provider whose **Command** is a program of another name.
+
+## Several accounts
+
+To use two accounts of Claude Code or Codex, for example one for work and one of your own, open
+**Settings > Providers > Add provider**, choose the agent and give the account a name. RustyCrew suggests an
+id and a folder; you can change both. Then press **Sign in** on the page of the new provider.
+
+Each account has its own folder, with its sign-in, settings, skills and past sessions. RustyCrew passes it to the agent
+as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Two providers cannot share one. If you already have a second
+account in a folder, type that folder and it is used as it is. Removing the provider leaves the folder
+on the disk.
+
+## MCP servers and skills
+
+**Settings > MCP & skills** has two parts.
+
+**Servers for every agent** are [MCP servers](https://modelcontextprotocol.io) that RustyCrew passes to each agent when
+it starts. A server is a program on the computer of the server, or a web address. A change applies from the next
+message of each thread, which starts the agent again with the same conversation. Nothing is written
+to the files of your agents, so your terminal does not see these servers.
+
+- Put keys in **Variables** or **Headers**. Those values are never shown again. Arguments and addresses are,
+  to every device with full access.
+- If an agent already has a server of the same name in its own files, it uses its own.
+- Some agents of the Agent Client Protocol do not take web addresses. The thread then says which servers were left out.
+- A server that asks you to sign in on a web page cannot be used from here. Add it in the agent itself.
+
+**What an agent works with** lists the servers and the skills that an agent finds in its own files and in those of a
+project. For Claude Code and Codex, you can turn each one off. That holds in RustyCrew only: your
+terminal keeps it. Servers that plugins or an account on claude.ai bring are not in the list. For the other agents,
+only the servers of RustyCrew can be turned off, and the skills can only be read.
+
+If the arguments of a Claude Code provider name a settings file (`--settings file.json`), what you turn off stays on,
+because Claude Code takes one only. The thread says so. It also says when RustyCrew could not read a file of Codex
+and may have missed a server that you turned off.
+
 ## Claude Code
+
+Use the buttons above, or do it by hand:
 
 1. Install it as [its documentation](https://code.claude.com/docs/en/setup) says.
 2. Run `claude auth login` in a terminal on the computer of the server.
@@ -32,8 +87,8 @@ takes up to 20 seconds and sends nothing to a model.
 On Windows, Claude Code runs its commands in Git Bash, which comes with
 [Git for Windows](https://git-scm.com).
 
-**Settings > Providers > Claude Code** has two switches, both off at first. If you added Claude Code
-several times, each entry has its own. Only a device with full access can change them.
+**Settings > Providers > Claude Code** has two switches, both off at first. If you have
+[several accounts](#several-accounts) of Claude Code, each entry has its own. Only a device with full access can change them.
 
 ### Claude in Chrome
 
@@ -62,7 +117,7 @@ announces never names the script tool: look at a thread, not at that list.
 
 In the thread, a script has a line of its own. Open it to read the code and what came out of it. The
 commands, reads and edits that it made follow it, and ask for your approval like any other. In the mode
-**Auto**, Claude Code judges the script as a whole.
+**Auto**, Claude Code judges the script as a whole. In plan mode, every script asks first.
 
 Turned on, it applies to new threads: one that began without it goes on without it. Turned off, every
 thread leaves it with its next message.
@@ -76,19 +131,42 @@ in the thread tells you if the browser was left out.
 
 ## Codex
 
+Use the buttons above, or do it by hand:
+
 1. Install the [Codex CLI](https://developers.openai.com/codex/cli).
 2. Run `codex login` in a terminal on the computer of the server.
 3. Press **Check again**.
 
-Codex has no plan mode and no **Auto-accept edits** in RustyCrew. If your own Codex
-configuration sets other permissions than the ones you chose, the thread says "Codex runs with
+All permission modes and plan mode work with Codex, and so do its commands
+[`/compact` and `/goal`](threads.md#commands-of-codex). They need a recent version: an older one says so
+when you send the command. If your own Codex configuration sets other permissions than the ones you chose, the thread says "Codex runs with
 its own permissions".
+
+## GitHub Copilot
+
+You need a [Copilot plan](https://github.com/features/copilot), or a model provider of your own set
+in the variables of [Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
+
+1. Install [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli).
+2. Run `copilot login` in a terminal on the computer of the server.
+3. Press **Check again**.
+
+Instead of signing in, you can add `COPILOT_GITHUB_TOKEN` to the variables of the provider in
+**Settings > Providers**. It takes a fine-grained token of your own account with the permission
+**Copilot Requests**. Classic tokens (`ghp_…`) do not work.
+
+RustyCrew has no Copilot quota, sub-agent lines or sign-in button of its own: see your usage with
+`/usage` in Copilot CLI or on github.com. A branch of a Copilot thread starts a new conversation with a
+copy of this one. If Copilot loses its session, the turn fails and the next message starts it again.
+
+If you had added Copilot yourself under the id `copilot`, your entry stays as you wrote it. Remove it
+to use the built-in one.
 
 ## OpenCode, Gemini CLI and other ACP agents
 
 Any program that speaks version 1 of the [Agent Client Protocol](https://agentclientprotocol.com)
-over standard input and output can work here. OpenCode and Gemini CLI are listed already. For
-another one, open **Settings > Providers > Add provider** and fill in:
+over standard input and output can work here. OpenCode, Gemini CLI and GitHub Copilot are listed already. For
+another one, open **Settings > Providers > Add provider**, choose **Other** and fill in:
 
 - **Id**: a short name in lowercase letters. It cannot be changed later.
 - **Command**: the program, or its full path.
@@ -133,6 +211,7 @@ your data folder, which is readable by your user only but is not encrypted.
 |---|---|
 | `claude is not installed or not on PATH. Install it, or give its full path in the agent's settings.` | The server looks for the program on the `PATH` it was started with. If the agent works in your terminal, write the full path (`which claude`) in the field **Command**. |
 | `Claude Code is not signed in. Run claude auth login in a terminal on the machine that runs RustyCrew, then try again.` | Do that as the same user that runs the server. |
+| `… To sign in, open a terminal on the machine that runs RustyCrew …` with GitHub Copilot | Run `copilot login` as the user that runs the server. |
 | `Codex is not signed in. Run codex login in a terminal on the machine that runs RustyCrew, then try again.` | The same, for Codex. |
 | `… did not answer within 20 seconds.` | Start the program in a terminal and see what it waits for. |
 | `… did not start within … seconds. Is it an Agent Client Protocol agent?` | The program started but does not speak the protocol. It often needs an argument such as `--acp`. |

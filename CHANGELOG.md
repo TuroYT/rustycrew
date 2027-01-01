@@ -6,11 +6,79 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+Not tried yet: the list of all machines in a real browser, with real machines; the app for iPhone and
+iPad on a real device, with a real machine, a camera or Face ID.
+
 ### Added
 
+- Merge, comment, approve or request changes on a GitHub pull request from its tab, check out its
+  branch, and start a thread on any pull request of the list. A thread can also wake its agent when a
+  check fails or a review arrives: off until you turn it on.
+- **Add provider** can add a second account of Claude Code or Codex. Each account has a folder of its own
+  for its sign-in, its settings and its skills.
+- The page of a provider installs the agent, signs in to it and updates it, in a terminal that you see.
+- **Settings > MCP & skills**: MCP servers that every agent gets, and the servers and skills of Claude Code
+  and Codex, each of which can be turned off for RustyCrew. The agents' own files are not changed.
+- Codex: plan mode. The plan is a card that waits for your decision, and until then its sandbox lets
+  Codex write nowhere.
+- Codex: **Auto-accept edits**. Changes to files in the folder of the thread go through, commands still
+  ask. Files outside of it, `.git`, `.codex` and `.agents` ask as well.
+- Codex: `/compact` summarizes the conversation, and `/goal` gives Codex a goal that it works on turn
+  after turn. **Stop** pauses the goal.
+- Side conversations. `/side` and a question, or `/btw`, asks about a thread in a tab beside it. The
+  agent knows what was said in the thread; the thread goes on with its work and nothing is added to it.
+  Selected words of an answer can be asked about the same way, and **Add to thread** puts an answer
+  from the side in your next message.
+- An agent can ask for a password or a key on a card outside the conversation, with the new tool
+  `request_secret`. It gets the path of a private file, deleted after 24 hours.
+- A message that holds an API key or a private key says so before it is sent, and can put the key in
+  such a file instead.
+- Connect: the owner can delete the account of a member, with its sessions, machines and links.
+- The computer no longer falls asleep while an agent works (Linux, macOS and Windows). Turn it off
+  with "Keep the computer awake" in Settings > General.
+- You are told when a newer RustyCrew is out. The server asks GitHub when it starts, then
+  once a day, and sends nothing about you. Turn it off with "Look for new versions" in Settings > About.
+- PDF files of the folder open page by page, with zoom.
 - Answers show the pictures, videos and sounds of the project folder that they name, as a
-  Markdown image or as a path on its own line. A picture opens large when clicked. Agents
-  are told so.
+  Markdown image or as a path on its own line. A picture opens large when clicked. Those
+  of websites stay links. Agents are told so.
+- A file written in a terminal, such as `src/main.rs:12`, opens with Ctrl+click or from the menu.
+- **All machines**, in the sidebar and on the page of a Connect account, lists the threads of every machine that
+  approved this browser. Those that wait for you come first. The search of the sidebar and the command
+  palette cover the other machines too.
+- A machine that is off keeps its last known threads in that list, with the time it was last seen. One that
+  has not approved the browser, refuses browsers or does not answer says so.
+- GitHub Copilot is listed with the other agents, through `copilot --acp`. It needs Copilot CLI
+  installed and signed in. Tried with the fake agent only, not with the real program yet.
+- An app for iPhone and iPad with the same core and the same page as the Android app: pairing by QR code, link or
+  code, Connect, several machines, sharing from other apps, and a lock with Face ID. You build it
+  yourself on a Mac. It has no notifications, because Apple asks for a paid account for them:
+  [docs/IOS.md](docs/IOS.md).
+- The choices of the snooze menu can be changed in **Settings > Threads**.
+- Project actions have an icon and can have a keyboard shortcut.
+
+### Changed
+
+- RustyCrew Connect takes 160 sockets of browsers for each account instead of 64, since a page now has one
+  for each machine that is online.
+
+### Fixed
+
+- The list of skills and the past sessions of a second account are read from the folder of that account.
+- Agents that their installer put in `~/.local/bin` or `~/.opencode/bin` are found when the server was
+  started with a shorter `PATH`.
+- **Retry** searches the messages again when a search in the sidebar failed. It did nothing before.
+- On a Mac, **Show 30 days** and **Show 90 days** are on `Cmd+Alt+3` and `4`: the system keeps
+  `Cmd+Shift+3` and `4` for screenshots.
+- The import from T3 Code keeps your shortcut for dictation.
+
+### Security
+
+- Plan mode with Claude Code: RustyCrew now asks you before every command, tool or file change that is
+  not known to only read. Before, a rule like "always allow" in the settings of Claude Code let a command
+  write while it planned.
+- Codex no longer keeps what you allowed for the session by itself, except for commands in its sandbox.
+  RustyCrew remembers it, and asks again in plan mode.
 
 ## [0.4.5] - 2027-01-01
 

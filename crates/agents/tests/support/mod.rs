@@ -101,6 +101,30 @@ pub struct World {
     pub home: TempDir,
 }
 
+/// A program, an address, and something of each kind that is turned off.
+pub fn tooling() -> Tooling {
+    let text = |text: &str| text.to_owned();
+    let program = Reach::Program {
+        command: text("npx"),
+        args: vec![text("-y"), text("a b")],
+        env: [(text("TOKEN"), text("s3cret"))].into(),
+    };
+    let address = Reach::Http {
+        url: text("https://x/?k=s3cret"),
+        headers: [(text("X-Key"), text("s3cret"))].into(),
+    };
+    let named = |name: &str, how| ServerSpec {
+        name: text(name),
+        how,
+    };
+    Tooling {
+        servers: vec![named("docs", program), named("web", address)],
+        servers_off: vec![text("old")],
+        skills_off: vec![text("review")],
+        ..Tooling::default()
+    }
+}
+
 impl World {
     pub fn new() -> Self {
         Self {
@@ -136,6 +160,7 @@ impl World {
             fork: false,
             mcp: None,
             extras: ClaudeExtras::default(),
+            tools: Default::default(),
         }
     }
 }

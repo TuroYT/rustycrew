@@ -37,6 +37,10 @@ pub struct Config {
     pub anthropic: String,
     /// Count the usage of every conversation the agents keep on this machine.
     pub count_history: bool,
+    /// Keep the machine awake while agents work, if the setting says so.
+    pub keep_awake: bool,
+    /// Where new releases are looked for, [`crate::updates::GITHUB`]. Empty looks nowhere.
+    pub releases: String,
 }
 
 impl Config {
@@ -50,6 +54,8 @@ impl Config {
             openrouter: "https://openrouter.ai".into(),
             anthropic: "https://api.anthropic.com".into(),
             count_history: false,
+            keep_awake: false,
+            releases: String::new(),
         }
     }
 
@@ -80,6 +86,10 @@ impl Config {
     /// The bytes of one upload.
     pub fn attachment(&self, id: &AttachmentId) -> PathBuf {
         self.attachments().join(id.as_str())
+    }
+    /// What users handed to agents outside the conversation.
+    pub fn secrets(&self) -> PathBuf {
+        self.home.join("secrets")
     }
     pub fn worktrees(&self) -> PathBuf {
         self.home.join("worktrees")

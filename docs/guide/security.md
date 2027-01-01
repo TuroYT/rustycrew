@@ -17,6 +17,10 @@ agents, and what holds an agent back is its own code. If you want a wall between
 your files, run the whole server under another user account, in a container or in a virtual
 machine.
 
+[Plan mode](threads.md#plans) is the exception: RustyCrew asks you itself before an agent changes
+something, also when the settings of the agent would allow it. It reads the commands to do so, which is
+a safeguard against haste and not a wall either.
+
 **Full access** means that the agent asks nothing. A repository, a web page or an issue that the
 agent reads can contain instructions meant for it, so think of this before you give full access
 to one that works on the code of strangers.
@@ -84,12 +88,15 @@ profile only for RustyCrew works too.
 
 RustyCrew has no telemetry, and the project has no server of its own that it could talk to.
 
-By itself the server calls no address on the internet. It does not look for new versions of itself or
-of the agents, and it downloads no list of models: the menu shows those that your agent reports. If
-you link the server to a Connect server, it connects to that one and to nothing else: see below. The
-Android app asks GitHub for a newer version only when you press the button for it.
+By itself the server makes one request: when it starts, then once a day, it asks `api.github.com` for the latest release of
+RustyCrew. The request carries no version and no id, but GitHub sees the address of your network, as
+with any page. Nothing is downloaded or installed. Turn it off with **Look for new versions** in
+**Settings > About**. The server does not look for new versions of the agents, and it downloads no
+list of models: the menu shows those that your agent reports. If you link the server to a Connect
+server, it also connects to that one: see below. The Android app asks GitHub for a newer version only
+when you press the button for it.
 
-There are two exceptions, and both are off until you turn them on.
+Two more features call out, and both are off until you turn them on.
 
 The first is [Claude rate limit resets](usage.md#rate-limit-resets). With **Look for Claude
 resets** on, the server calls `api.anthropic.com` when you press **Check for resets** or use a reset,
@@ -110,10 +117,16 @@ Other programs do use the network:
 - **git** talks to your remotes when you fetch, push or clone, and when a thread starts in a new worktree
   from a branch of the remote, to have its newest commits.
 - **`gh`** talks to GitHub about pull requests. While pages are open, their state is read again
-  from time to time.
+  from time to time. With [waking](changes-and-git.md#wake-the-agent-for-its-pull-request) on, the checks
+  and remarks of those threads are also read with no page open, and the agent gets what others wrote
+  there. With **Full access** nobody is asked before it acts on that. RustyCrew merges, comments and reviews
+  only when you click.
 - **The built-in browser** loads the pages that you and the agents open in it, and nothing before that.
 - **Links and images** in a conversation: a link opens when you click it. Images from other
-  sites are not loaded.
+  sites are not loaded. Pictures of the folder of the thread are shown, to a device with full
+  access only.
+- **PDF files** are drawn into pictures by the server. A script, a link or a remote file that a
+  PDF holds is never run, followed or loaded.
 
 ## Pages of the built-in browser
 
@@ -144,6 +157,9 @@ stores, on its own pages. From then on:
   the page, and then do on your machine what that browser may do. **Browsers through Connect** in the
   same settings limits browsers to watching, or blocks them.
 
+- A browser that lists [all your machines](pairing.md#all-your-machines-in-one-list) remembers the titles, projects and branches of
+  their latest threads, for when one is off. They stay in that browser until you sign out.
+
 [The design of Connect](https://github.com/TuroYT/rustycrew/blob/main/docs/CONNECT.md) has the whole list.
 
 ## What is stored
@@ -151,6 +167,9 @@ stores, on its own pages. From then on:
 The [data folder](settings-and-data.md) holds the conversations, the output of commands, the
 files you attached, and the environment variables you gave to agents. It is not encrypted. Only
 your user can read it, which also means that every program you run can, agents included.
+
+Secrets that you give to an agent [on a card](threads.md#secrets) are files in `secrets/`, readable by
+your user only, for 24 hours. The agent can read them, and so can the other programs you run.
 
 The page never shows the value of a stored variable again, not even to a device with full access.
 

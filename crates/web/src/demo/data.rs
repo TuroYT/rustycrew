@@ -131,19 +131,31 @@ fn agents() -> Vec<AgentInfo> {
             commands: Vec::new(),
             capabilities: Capabilities {
                 fork: false,
-                modes: vec![PermissionMode::Supervised, PermissionMode::FullAccess],
-                disabled_modes: vec![
-                    DisabledMode {
-                        mode: PermissionMode::AcceptEdits,
-                        reason: "Codex asks for edits and commands alike.".into(),
-                    },
-                    DisabledMode {
-                        mode: PermissionMode::Auto,
-                        reason: "Your Codex plan has no reviewer.".into(),
-                    },
+                modes: vec![
+                    PermissionMode::Supervised,
+                    PermissionMode::AcceptEdits,
+                    PermissionMode::FullAccess,
                 ],
+                disabled_modes: vec![DisabledMode {
+                    mode: PermissionMode::Auto,
+                    reason: "Your Codex plan has no reviewer.".into(),
+                }],
                 ..capabilities
             },
+        },
+        AgentInfo {
+            id: "copilot".into(),
+            name: "GitHub Copilot".into(),
+            driver: Driver::Acp,
+            status: AgentStatus::SignedOut {
+                hint: "Run `copilot login` in a terminal on the machine that runs RustyCrew."
+                    .into(),
+            },
+            version: None,
+            models: Vec::new(),
+            default_model: None,
+            commands: Vec::new(),
+            capabilities: Capabilities::default(),
         },
         AgentInfo {
             id: "opencode".into(),
@@ -183,11 +195,13 @@ pub fn hello(now: Millis) -> Hello {
             name: "tests".into(),
             command: "cargo test".into(),
             on_worktree: false,
+            ..ProjectAction::default()
         },
         ProjectAction {
             name: "dev server".into(),
             command: "trunk serve".into(),
             on_worktree: false,
+            ..ProjectAction::default()
         },
     ];
     let mut atlas = project("atlas", "atlas", 2);
@@ -527,6 +541,70 @@ pub fn editors() -> Vec<Editor> {
             name: name.into(),
         })
         .into()
+}
+
+/// What can be done for each agent of [`agents`], given its state.
+pub fn agent_setup(agent: &str) -> AgentSetup {
+    let step = |action, command: &str| AgentStep {
+        action,
+        command: command.into(),
+    };
+    let (folder, steps) = match agent {
+        "claude" => (
+            Some("/home/ada/.claude"),
+            vec![
+                step(SetupAction::SignIn, "claude auth login"),
+                step(SetupAction::Update, "claude update"),
+            ],
+        ),
+        "codex" => (
+            Some("/home/ada/.codex"),
+            vec![
+                step(SetupAction::SignIn, "codex login"),
+                step(SetupAction::Update, "codex update"),
+            ],
+        ),
+        "opencode" => (
+            None,
+            vec![step(
+                SetupAction::Install,
+                "curl -fsSL https://opencode.ai/install | bash",
+            )],
+        ),
+        _ => (None, Vec::new()),
+    };
+    AgentSetup {
+        folder: folder.map(str::to_owned),
+        steps,
+    }
+}
+
+pub fn agent_tools(agent: &str) -> AgentTools {
+    if agent != "claude" {
+        return AgentTools::default();
+    }
+    let server = |name: &str, origin, remote| ToolServer {
+        name: name.into(),
+        origin,
+        remote,
+        off: false,
+        can_switch: true,
+    };
+    let skills = skills().into_iter();
+    AgentTools {
+        servers: vec![
+            server("figma", ToolOrigin::Personal, true),
+            server("database", ToolOrigin::Project, false),
+        ],
+        skills: skills
+            .map(|skill| ToolSkill {
+                key: Some(skill.name.clone()),
+                off: false,
+                skill,
+            })
+            .collect(),
+        problems: Vec::new(),
+    }
 }
 
 pub fn skills() -> Vec<Skill> {

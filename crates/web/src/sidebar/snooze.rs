@@ -3,70 +3,100 @@
 use crate::app::{App, use_app};
 use crate::clock;
 use crate::prefs::TimeFormat;
-use crate::router::{Route, Section};
 use crate::thread_actions;
 use crate::ui::menu::MenuItem;
 use crate::ui::{
     Button, Dialog, Icon, IconButton, Kind, MenuEntry, Segmented, Select, SelectOption, Size,
 };
 use leptos::prelude::*;
-use rustycrew_i18n::{Text, common, t, text, tf};
-use rustycrew_proto::{Millis, SNOOZE_FOREVER, ThreadId};
+use rustycrew_i18n::{Text, common, plural, t, text, tf};
+use rustycrew_proto::{Millis, SNOOZE_FOREVER, SnoozeDay, SnoozePreset, ThreadId};
 
 const MINUTE: Millis = 60_000;
 const HOUR: Millis = 60 * MINUTE;
 const DAY: Millis = 24 * HOUR;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Preset {
-    label: &'static str,
+    label: String,
     until: Millis,
 }
 
-/// The day and hour of this device's clock.
+/// The day of this device's clock.
 #[derive(Clone, Copy, Debug)]
 struct Local {
-    hour: u32,
     /// 0 is Sunday.
     weekday: u32,
 }
 
-/// The choices, soonest first. `at` gives the time of an hour, some days from today.
-fn presets(now: Millis, local: Local, at: impl Fn(u32, u32) -> Millis) -> Vec<Preset> {
-    let to_monday = match (8 - local.weekday) % 7 {
-        0 => 7,
-        days => days,
-    };
-    let mut found = vec![
-        Preset {
-            label: t!("In 1 hour", "Dans 1 heure"),
-            until: now + HOUR,
-        },
-        Preset {
-            label: t!("In 3 hours", "Dans 3 heures"),
-            until: now + 3 * HOUR,
-        },
-        Preset {
-            label: t!("Tomorrow", "Demain"),
-            until: at(1, 9),
-        },
-        Preset {
-            label: t!("Next week", "La semaine prochaine"),
-            until: at(to_monday, 9),
-        },
-    ];
-    if local.hour < 18 {
-        found.push(Preset {
-            label: t!("This evening", "Ce soir"),
-            until: at(0, 18),
-        });
+/// From this hour on, "today" is the evening.
+const EVENING: u16 = 17 * 60;
+
+fn after_label(minutes: u32) -> String {
+    let (hours, days) = (minutes / 60, minutes / (24 * 60));
+    if minutes.is_multiple_of(24 * 60) {
+        plural!(
+            days,
+            ["In {days} day", "In {days} days"],
+            ["Dans {days} jour", "Dans {days} jours"]
+        )
+    } else if minutes.is_multiple_of(60) {
+        plural!(
+            hours,
+            ["In {hours} hour", "In {hours} hours"],
+            ["Dans {hours} heure", "Dans {hours} heures"]
+        )
+    } else {
+        plural!(
+            minutes,
+            ["In {minutes} minute", "In {minutes} minutes"],
+            ["Dans {minutes} minute", "Dans {minutes} minutes"]
+        )
     }
+}
+
+fn day_label(day: SnoozeDay, minute: u16) -> &'static str {
+    match day {
+        SnoozeDay::Today if minute >= EVENING => t!("This evening", "Ce soir"),
+        SnoozeDay::Today => t!("Later today", "Plus tard aujourd’hui"),
+        SnoozeDay::Tomorrow => t!("Tomorrow", "Demain"),
+        SnoozeDay::Monday => t!("Next week", "La semaine prochaine"),
+        SnoozeDay::Tuesday => t!("Tuesday", "Mardi"),
+        SnoozeDay::Wednesday => t!("Wednesday", "Mercredi"),
+        SnoozeDay::Thursday => t!("Thursday", "Jeudi"),
+        SnoozeDay::Friday => t!("Friday", "Vendredi"),
+        SnoozeDay::Saturday => t!("Saturday", "Samedi"),
+        SnoozeDay::Sunday => t!("Sunday", "Dimanche"),
+    }
+}
+
+/// The choices of the settings, soonest first. `at` gives the time of a minute of the day,
+/// some days from today.
+fn presets(
+    chosen: &[SnoozePreset],
+    now: Millis,
+    local: Local,
+    at: impl Fn(u32, u16) -> Millis,
+) -> Vec<Preset> {
+    let mut found: Vec<Preset> = chosen
+        .iter()
+        .map(|preset| match *preset {
+            SnoozePreset::After { minutes } => Preset {
+                label: after_label(minutes),
+                until: now + Millis::from(minutes) * MINUTE,
+            },
+            SnoozePreset::At { day, minute } => Preset {
+                label: day_label(day, minute).into(),
+                until: at(day.days_from(local.weekday), minute),
+            },
+        })
+        .collect();
     found.retain(|preset| preset.until > now);
     // The sort is stable: of two at the same minute, the first one written stays.
     found.sort_by_key(|preset| preset.until / MINUTE);
     found.dedup_by_key(|preset| preset.until / MINUTE);
     found.push(Preset {
-        label: t!("Indefinitely", "Sans limite"),
+        label: t!("Indefinitely", "Sans limite").into(),
         until: SNOOZE_FOREVER,
     });
     found
@@ -96,12 +126,12 @@ fn js_date(at: Millis) -> js_sys::Date {
     js_sys::Date::new(&(at as f64).into())
 }
 
-/// An hour of this device's clock, some days from today.
-fn local_hour(now: Millis, days: u32, hour: u32) -> Millis {
+/// A time of this device's clock, some days from today.
+fn local_time(now: Millis, days: u32, minute: u16) -> Millis {
     let date = js_date(now);
     date.set_date(date.get_date() + days);
-    date.set_hours(hour);
-    date.set_minutes(0);
+    date.set_hours(u32::from(minute / 60));
+    date.set_minutes(u32::from(minute % 60));
     date.set_seconds(0);
     date.set_milliseconds(0);
     date.get_time() as Millis
@@ -120,13 +150,17 @@ pub fn entries(app: App, ids: Vec<ThreadId>) -> Vec<MenuEntry> {
     let now = clock::now();
     let date = js_date(now);
     let local = Local {
-        hour: date.get_hours(),
         weekday: date.get_day(),
     };
     let format = app.prefs.with_untracked(|prefs| prefs.time_format);
     let targets = ids.clone();
     let run = Callback::new(move |until| thread_actions::snooze(app, &targets, until));
-    let mut entries: Vec<MenuEntry> = presets(now, local, |days, hour| local_hour(now, days, hour))
+    let chosen = app
+        .shell
+        .settings
+        .with_untracked(|settings| settings.snooze_presets.clone());
+    let at = |days, minute| local_time(now, days, minute);
+    let mut entries: Vec<MenuEntry> = presets(&chosen, now, local, at)
         .into_iter()
         .map(|preset| menu_item(preset, now, format, run).into())
         .collect();
@@ -313,7 +347,7 @@ fn SnoozeDialog(ids: Vec<ThreadId>) -> impl IntoView {
     });
     let settings = move |_| {
         close();
-        app.router.go(Route::Settings(Section::Threads));
+        crate::settings::open_row(app, crate::settings::index::SNOOZE_OPTIONS.id);
     };
     let on_enter = move |event: web_sys::KeyboardEvent| {
         if event.key() == "Enter" && !event.is_composing() {
@@ -414,13 +448,24 @@ mod tests {
     use super::*;
 
     /// A clock whose day 0 starts at 0, in UTC.
-    fn labels(hour: u32, weekday: u32) -> Vec<&'static str> {
+    fn utc(days: u32, minute: u16) -> Millis {
+        Millis::from(days) * DAY + Millis::from(minute) * MINUTE
+    }
+
+    fn labels_of(chosen: &[SnoozePreset], hour: u32, weekday: u32) -> Vec<String> {
         let now = Millis::from(hour) * HOUR + 1;
-        let at = |days: u32, hour: u32| Millis::from(days) * DAY + Millis::from(hour) * HOUR;
-        presets(now, Local { hour, weekday }, at)
+        presets(chosen, now, Local { weekday }, utc)
             .into_iter()
             .map(|preset| preset.label)
             .collect()
+    }
+
+    fn labels(hour: u32, weekday: u32) -> Vec<String> {
+        labels_of(&SnoozePreset::defaults(), hour, weekday)
+    }
+
+    fn has(hour: u32, weekday: u32, label: &str) -> bool {
+        labels(hour, weekday).iter().any(|found| found == label)
     }
 
     #[test]
@@ -436,27 +481,48 @@ mod tests {
                 "Indefinitely"
             ]
         );
-        assert!(
-            !labels(17, 3).contains(&"This evening"),
-            "same as in 1 hour"
-        );
-        assert!(!labels(18, 3).contains(&"This evening"));
+        assert!(!has(17, 3, "This evening"), "same as in 1 hour");
+        assert!(!has(18, 3, "This evening"));
     }
 
     #[test]
     fn two_choices_at_the_same_minute_make_one() {
         // On a Sunday, tomorrow is next week.
-        assert!(!labels(10, 0).contains(&"Next week"));
+        assert!(!has(10, 0, "Next week"));
         // On a Monday, next week is in seven days.
-        assert!(labels(10, 1).contains(&"Next week"));
-        let now = 15 * HOUR;
-        let local = Local {
-            hour: 15,
-            weekday: 3,
-        };
-        let at = |days: u32, hour: u32| Millis::from(days) * DAY + Millis::from(hour) * HOUR;
-        let found = presets(now, local, at);
+        assert!(has(10, 1, "Next week"));
+        let local = Local { weekday: 3 };
+        let found = presets(&SnoozePreset::defaults(), 15 * HOUR, local, utc);
         assert_eq!(found.iter().filter(|p| p.until == 18 * HOUR).count(), 1);
+    }
+
+    #[test]
+    fn the_choices_of_the_user_are_offered() {
+        assert_eq!(labels_of(&[], 10, 3), ["Indefinitely"]);
+        let chosen = [
+            SnoozePreset::At {
+                day: SnoozeDay::Friday,
+                minute: 8 * 60 + 30,
+            },
+            SnoozePreset::After {
+                minutes: 2 * 24 * 60,
+            },
+            SnoozePreset::After { minutes: 90 },
+            SnoozePreset::At {
+                day: SnoozeDay::Today,
+                minute: 12 * 60,
+            },
+        ];
+        assert_eq!(
+            labels_of(&chosen, 10, 3),
+            [
+                "In 90 minutes",
+                "Later today",
+                "Friday",
+                "In 2 days",
+                "Indefinitely"
+            ]
+        );
     }
 
     #[test]

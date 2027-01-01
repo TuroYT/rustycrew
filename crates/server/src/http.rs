@@ -5,6 +5,7 @@ mod calls;
 mod icon;
 mod locality;
 mod media;
+mod pdf;
 pub(crate) mod peer;
 mod socket;
 
@@ -137,6 +138,8 @@ impl Server {
             dictation,
             counting: Default::default(),
             resets: Default::default(),
+            awake: Default::default(),
+            updates: Default::default(),
             machine,
             config,
         });
@@ -146,6 +149,10 @@ impl Server {
         // The first to read the conversations.
         Engine::start(&app).await.with_context(unreadable)?;
         scheduler::start(&app);
+        if app.config.keep_awake {
+            app.awake.start(&app);
+        }
+        crate::updates::start(&app);
         if app.config.count_history {
             crate::counting::start(&app);
         }
@@ -211,6 +218,7 @@ impl Server {
         };
         let _ = stopping.send(true);
         app.dictation.shutdown();
+        app.awake.stop().await;
         let agents_ended = tokio::time::timeout(ENGINE_SHUTDOWN, app.engine.shutdown(&app))
             .await
             .is_ok();
@@ -303,6 +311,7 @@ fn device_routes() -> Router<Web> {
         .route("/api/attachments/{id}", get(attachments::download))
         .route("/api/projects/{id}/icon", get(icon::project_icon))
         .route("/api/threads/{id}/media", get(media::media))
+        .route("/api/threads/{id}/pdf", get(pdf::pdf))
 }
 
 fn router(web: Web) -> Router {

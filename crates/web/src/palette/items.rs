@@ -5,6 +5,7 @@ use super::score::{Match, Query, STRONG, find, use_factor};
 use crate::app::App;
 use crate::clock;
 use crate::commands::{CATALOG, Commands, Spec};
+use crate::fleet::rows::{Glimpse, Threads};
 use crate::new_thread::project_of;
 use crate::phone::share::Target;
 use crate::prefs::{Palette, PrefsData, Theme};
@@ -26,6 +27,7 @@ const MOST_SUGGESTIONS: usize = 3;
 const MOST_THREADS: usize = 20;
 /// Projects listed next to threads that match too.
 const MOST_PROJECTS: usize = 3;
+const MOST_ELSEWHERE: usize = 10;
 const MOST_SETTINGS: usize = 3;
 const MOST_MESSAGES: usize = 10;
 /// How many entries keep a count of their uses.
@@ -38,6 +40,8 @@ pub enum Run {
     /// Goes one step further, with the field empty.
     Page(Page),
     Thread(ThreadId),
+    /// A thread of another machine.
+    Elsewhere(String, ThreadId),
     /// Opens a thread where a message holds the words.
     Message(ThreadId, String),
     NewThread(ProjectId),
@@ -166,6 +170,8 @@ pub struct Sources {
     more: Vec<Item>,
     /// By last use.
     threads: Vec<Item>,
+    /// Threads of the other machines by last use, found by typing only.
+    elsewhere: Vec<Item>,
     open: Option<ThreadId>,
     projects: Vec<Item>,
     new_in: Vec<Item>,
@@ -217,6 +223,28 @@ fn thread_item(thread: &Thread, project: Option<&Project>, opens: u32, now: Mill
     let age = now.saturating_sub(thread.last_activity_at);
     item.weight = use_factor(age, opens, thread.pinned, thread.settled_at.is_some());
     item
+}
+
+/// The threads of another machine.
+fn elsewhere(threads: &Threads, now: Millis) -> Vec<Item> {
+    let item = |glimpse: &Glimpse| {
+        let machine = &threads.machine;
+        let key = format!("elsewhere:{machine}:{}", glimpse.id);
+        let run = Run::Elsewhere(machine.clone(), glimpse.id.clone());
+        let mut item = Item::new(key, Icon::Laptop, glimpse.title.clone(), run);
+        item.below = Below::Text(match glimpse.project.is_empty() {
+            true => threads.name.clone(),
+            false => format!("{} · {}", threads.name, glimpse.project),
+        });
+        item.keywords = vec![threads.name.clone(), glimpse.project.clone()];
+        item.keywords.extend(glimpse.branch.clone());
+        item.keywords
+            .extend(glimpse.pr.map(|number| format!("#{number}")));
+        let age = now.saturating_sub(glimpse.at);
+        item.weight = use_factor(age, 0, false, glimpse.settled);
+        item
+    };
+    threads.glimpses.iter().map(item).collect()
 }
 
 /// The commands that the palette opens itself or lists under another name.
@@ -574,20 +602,24 @@ fn other_commands(commands: &Commands, actions: &[Item]) -> Vec<Item> {
         .collect()
 }
 
-fn scripts(projects: &[Project]) -> impl Iterator<Item = Item> {
+fn scripts(projects: &[Project], mac: bool) -> impl Iterator<Item = Item> {
     let each = projects
         .iter()
         .flat_map(|project| project.actions.iter().map(move |a| (project, a)));
-    each.map(|(project, action)| {
+    each.map(move |(project, action)| {
         let run = Run::Script(project.id.clone(), action.command.clone());
         let key = format!("script:{}:{}", project.id, action.name);
         let item = Item::new(
             key,
-            Icon::Play,
+            crate::actions::icon(action.icon),
             tf!("Run {}", "Lancer {}", action.name),
             run,
         );
-        let mut item = item.detail(project.name.clone()).words("script");
+        let detail = match crate::actions::keys_label(action, mac) {
+            Some(keys) => format!("{} · {keys}", project.name),
+            None => project.name.clone(),
+        };
+        let mut item = item.detail(detail).words("script");
         item.keywords
             .extend([project.name.clone(), action.command.clone()]);
         item
@@ -650,7 +682,9 @@ impl Sources {
     fn now(app: App, dark: bool) -> Self {
         let mut threads: Vec<Thread> = app.shell.threads.with(|threads| {
             let all = threads.values().map(|thread| thread.get());
-            all.filter(|thread| thread.archived_at.is_none()).collect()
+            // A side conversation is found in its thread.
+            all.filter(|thread| thread.archived_at.is_none() && !thread.is_side())
+                .collect()
         });
         threads.sort_by_key(|thread| Reverse(thread.last_activity_at));
         let ids: Vec<ThreadId> = threads.iter().map(|thread| thread.id.clone()).collect();
@@ -682,7 +716,7 @@ impl Sources {
             let mut more = other_commands(&app.commands, &actions);
             let (mut new_threads, mut opened) = (Vec::new(), Vec::new());
             if full_access {
-                more.extend(scripts(&projects));
+                more.extend(scripts(&projects, app.commands.is_mac()));
                 new_threads = new_in(&projects, project.as_ref());
             }
             for project in &projects {
@@ -701,6 +735,10 @@ impl Sources {
                         thread_item(thread, by_id(&thread.project_id), opens, now)
                     })
                     .collect(),
+                elsewhere: crate::fleet::get().map_or_else(Vec::new, |fleet| {
+                    let others = fleet.elsewhere();
+                    others.iter().flat_map(|one| elsewhere(one, now)).collect()
+                }),
                 open: open.map(|thread| thread.id),
                 projects: opened,
                 new_in: new_threads,
@@ -858,6 +896,10 @@ impl Sources {
                 ranked(query, &suggestions, typos).most(MOST_SUGGESTIONS),
             ),
             (t!("Threads", "Fils"), threads.most(MOST_THREADS)),
+            (
+                t!("On other machines", "Sur d’autres machines"),
+                ranked(query, &self.elsewhere, typos).most(MOST_ELSEWHERE),
+            ),
             (common::PROJECTS.get(), projects.most(most)),
             (common::SETTINGS.get(), settings(query, text)),
         ];
@@ -966,6 +1008,7 @@ mod tests {
             name: "Test".into(),
             command: "cargo test".into(),
             on_worktree: false,
+            ..ProjectAction::default()
         });
         let prefs = PrefsData::default();
         let threads = [
@@ -987,8 +1030,18 @@ mod tests {
                 Item::new("b", Icon::Palette, "Change theme", Run::Page(Page::Themes))
                     .words("colors"),
             ],
-            more: scripts(std::slice::from_ref(&shop)).collect(),
+            more: scripts(std::slice::from_ref(&shop), false).collect(),
             threads: threads.collect(),
+            elsewhere: elsewhere(
+                &Threads {
+                    machine: "mac_2".into(),
+                    name: "attic".into(),
+                    glimpses: vec![
+                        Glimpse::of(&named("login", "Repair the boiler"), None, true).unwrap(),
+                    ],
+                },
+                0,
+            ),
             open: Some("bills".into()),
             projects: vec![Item::new(
                 "project:p",
@@ -999,6 +1052,27 @@ mod tests {
             new_in: new_in(std::slice::from_ref(&shop), None),
             themes: themes(&prefs, false),
             appearance: appearance(&prefs),
+        }
+    }
+
+    #[test]
+    fn threads_of_other_machines_are_found_by_typing_only() {
+        let sources = sources();
+        let is_elsewhere = |group: &Group| {
+            let mut items = group.items.iter();
+            items.any(|item| matches!(item.run, Run::Elsewhere(..)))
+        };
+        assert!(!sources.root("", &[]).iter().any(is_elsewhere));
+        for query in ["boiler", "attic"] {
+            let groups = sources.root(query, &[]);
+            let group = groups.iter().find(|group| is_elsewhere(group)).unwrap();
+            assert_eq!(group.name, "On other machines");
+            // The same id as a thread of this machine, and still another thread.
+            assert_eq!(
+                group.items[0].run,
+                Run::Elsewhere("mac_2".into(), "login".into())
+            );
+            assert_eq!(group.items[0].below, Below::Text("attic".into()));
         }
     }
 

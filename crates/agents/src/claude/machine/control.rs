@@ -39,9 +39,13 @@ impl Machine {
                 };
                 deny(refusal(what, feedback))
             }
-            (RequestAnswer::Answers { .. } | RequestAnswer::ApprovePlan { .. }, _) => {
-                deny("The user's answer did not fit this request".to_owned())
-            }
+            // A secret never comes here: the server keeps it.
+            (
+                RequestAnswer::Answers { .. }
+                | RequestAnswer::ApprovePlan { .. }
+                | RequestAnswer::Secret { .. },
+                _,
+            ) => deny("The user's answer did not fit this request".to_owned()),
         };
         if response["behavior"] == "deny" {
             self.denied.push(ask.tool_use_id);
@@ -83,9 +87,8 @@ impl Machine {
         match request["subtype"].as_str().unwrap_or_default() {
             "can_use_tool" => self.ask(id, request),
             "hook_callback" => {
-                self.hook(&request["input"]);
-                // Says nothing about the call: the permissions decide as without it.
-                self.answer(id, json!({}));
+                let answer = self.hook(&request["input"]);
+                self.answer(id, answer);
             }
             "elicitation" => self.answer(id, json!({ "action": "cancel" })),
             other => self.effects.frames.push(json!({

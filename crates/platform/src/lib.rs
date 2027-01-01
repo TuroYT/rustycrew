@@ -1,10 +1,12 @@
 //! What differs between Unix and Windows, one module per concern, so that the other crates
 //! hold as few conditions on the system as possible.
 
+pub mod awake;
 #[cfg(windows)]
 pub mod console;
 pub mod files;
 pub mod group;
+pub mod memory;
 pub mod path;
 #[cfg(windows)]
 pub mod pipe;

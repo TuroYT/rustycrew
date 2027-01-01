@@ -15,14 +15,60 @@ pub enum WorkspaceKind {
     Unknown,
 }
 
+/// The picture of an action.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionIcon {
+    #[default]
+    Play,
+    Test,
+    Lint,
+    Configure,
+    Build,
+    Debug,
+}
+
+/// A picture that a newer peer knows and this one does not says nothing.
+fn known_icon<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<ActionIcon>, D::Error> {
+    let name = Option::<String>::deserialize(from)?;
+    let named = |name: String| {
+        let name = serde::de::value::StringDeserializer::<D::Error>::new(name);
+        ActionIcon::deserialize(name).ok()
+    };
+    Ok(name.and_then(named))
+}
+
+impl ActionIcon {
+    pub const ALL: [Self; 6] = [
+        Self::Play,
+        Self::Test,
+        Self::Lint,
+        Self::Configure,
+        Self::Build,
+        Self::Debug,
+    ];
+}
+
 /// A command the user runs in a project terminal.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectAction {
     pub name: String,
     pub command: String,
     /// Also run it when a worktree is created for this project.
     #[serde(default)]
     pub on_worktree: bool,
+    /// `None` is the usual picture. From a client it also means that it does not know
+    /// pictures: what is stored stays.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_icon"
+    )]
+    pub icon: Option<ActionIcon>,
+    /// Keys that run it while its project is open, written as in `mod+shift+t`. From a
+    /// client, `None` leaves the stored ones and an empty text removes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

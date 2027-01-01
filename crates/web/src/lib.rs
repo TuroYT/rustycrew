@@ -2,6 +2,7 @@
 //!
 //! A library, so that its logic can be tested on the host; `main.rs` mounts it.
 
+mod actions;
 pub mod app;
 pub mod clock;
 pub mod commands;
@@ -12,10 +13,12 @@ pub mod crew;
 #[cfg(any(debug_assertions, feature = "demo"))]
 mod demo;
 pub mod dictation;
+mod fleet;
 pub mod fuzzy;
 #[cfg(test)]
 mod guide;
 pub mod highlight;
+mod host;
 pub mod keys;
 pub mod layout;
 pub mod net;

@@ -19,6 +19,7 @@ use crate::{
     *,
 };
 use futures_util::{StreamExt, future::BoxFuture, stream::FuturesUnordered};
+pub(crate) use machine::commands;
 use machine::{Config, Machine, Out, Start, TOKEN_VAR, Tag};
 use serde_json::Value;
 use std::time::Duration;
@@ -35,21 +36,16 @@ pub fn capabilities() -> Capabilities {
         resume: true,
         fork: true,
         images: true,
-        // Codex has no mode where it plans and waits for approval.
-        plan: false,
+        plan: true,
         mcp: true,
         stop_tasks: false,
-        // Codex asks about every patch unless it is told never to ask: letting edits
-        // through while commands wait has no setting.
         modes: vec![
             PermissionMode::Supervised,
+            PermissionMode::AcceptEdits,
             PermissionMode::Auto,
             PermissionMode::FullAccess,
         ],
-        disabled_modes: vec![DisabledMode {
-            mode: PermissionMode::AcceptEdits,
-            reason: "Codex cannot accept edits and still ask before other actions.".to_owned(),
-        }],
+        disabled_modes: Vec::new(),
     }
 }
 
@@ -60,17 +56,23 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
         spec.effort.clone(),
         spec.tuning.service_tier.clone(),
         spec.mode,
-    );
+    )
+    .planning(spec.plan);
     let begin = Start {
         resume: spec.resume.clone(),
         fork: spec.fork,
         mcp: spec.mcp.as_ref().map(|mcp| mcp.url.clone()),
+        tools: spec.tools.clone(),
     };
     let (commands, inbox) = mpsc::channel(256);
     let (outlet, events) = mpsc::channel(1024);
+    let mut machine = Machine::new(&spec.cwd, config, begin);
+    for warning in spec.tools.warnings {
+        machine.warn(warning);
+    }
     let driver = Driver {
         peer: Peer::new(process.outbox(), false),
-        machine: Machine::new(&spec.cwd, config, begin),
+        machine,
         calls: FuturesUnordered::new(),
         command: spec.launch.command,
         process,
@@ -206,8 +208,7 @@ mod tests {
     fn claims_only_what_works() {
         let capabilities = capabilities();
         assert!(capabilities.steer && capabilities.resume && capabilities.fork);
-        assert!(!capabilities.plan);
-        assert!(!capabilities.modes.contains(&PermissionMode::AcceptEdits));
-        assert_eq!(capabilities.modes.len(), 3);
+        assert!(capabilities.plan && capabilities.disabled_modes.is_empty());
+        assert_eq!(capabilities.modes.len(), 4);
     }
 }

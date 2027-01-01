@@ -400,7 +400,7 @@ fn open_project(app: App, id: ProjectId) {
         let threads = threads.values().map(|thread| thread.get_untracked());
         threads
             .filter(|t| t.project_id == id && t.archived_at.is_none() && t.settled_at.is_none())
-            .filter(|t| t.snoozed_until.is_none())
+            .filter(|t| t.snoozed_until.is_none() && !t.is_side())
             .max_by_key(|t| t.last_activity_at)
             .map(|t| t.id)
     });
@@ -428,6 +428,7 @@ fn do_run(app: App, run: Run) {
             }
         }
         Run::Thread(id) => app.router.go(Route::Thread(id)),
+        Run::Elsewhere(machine, thread) => crate::fleet::open(&machine, &thread),
         Run::Message(id, words) => {
             app.router.go(Route::Thread(id.clone()));
             app.ui.find.set(Some((id, words)));

@@ -144,6 +144,7 @@ pub fn Editor(
         on_submit,
         on_command,
         duplicates,
+        thread: StoredValue::new(thread_id.clone()),
     };
     draft.mount();
     let desk = Desk::new(app, &draft, way, in_thread.map(|thread| thread.answering));

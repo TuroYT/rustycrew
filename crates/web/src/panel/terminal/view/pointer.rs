@@ -1,12 +1,17 @@
 //! The mouse, fingers and the menu.
 
 use super::{View, held_keys};
+use crate::panel::Surface;
 use crate::panel::terminal::keys::{Key, Pointer, mouse};
+use crate::panel::terminal::paths::Link;
 use crate::panel::terminal::selection::Unit;
+use crate::thread::markdown::links::FileRef;
 use crate::ui::MenuEntry;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_i18n::{common, t, tf};
+use rustycrew_proto::ThreadId;
+use rustycrew_proto::rpc::FilesResolve;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{MouseEvent, PointerEvent, WheelEvent};
@@ -60,10 +65,65 @@ impl View {
         true
     }
 
-    /// The web address under the pointer.
-    fn link(self, spot: Spot) -> Option<String> {
-        self.with(|live| live.emulator.link_at(spot.row, spot.col))
+    /// The thread on screen and its folder, for a device that may see files.
+    fn workspace(self) -> Option<(ThreadId, String)> {
+        let app = self.app;
+        untrack(|| app.current_thread().filter(|_| app.shell.full_access()))
+            .map(|thread| (thread.id, thread.workspace.path))
+    }
+
+    /// The address or the file under the pointer.
+    fn link(self, spot: Spot) -> Option<Link> {
+        let workspace = self.workspace();
+        let root = workspace.as_ref().map(|(_, root)| root.as_str());
+        self.with(|live| live.emulator.link_at(spot.row, spot.col, root))
             .flatten()
+    }
+
+    /// Opens a file in the Files tab, once the server said where it is: the shell may have
+    /// gone into a folder, or printed a file that is gone.
+    fn open_file(self, file: FileRef) {
+        let Some((thread_id, _)) = self.workspace() else {
+            return;
+        };
+        let app = self.app;
+        let reply = app.net.call(FilesResolve {
+            thread_id: thread_id.clone(),
+            paths: vec![file.path.clone()],
+        });
+        spawn_local(async move {
+            let found = match reply.await {
+                Ok(found) => found.into_iter().next().flatten(),
+                Err(error) => return app.ui.toasts.error(error.message),
+            };
+            // Another thread may be on screen by now.
+            if untrack(|| app.current_thread()).is_none_or(|thread| thread.id != thread_id) {
+                return;
+            }
+            match found {
+                Some(path) => crate::panel::open(
+                    app,
+                    Surface::File {
+                        path,
+                        line: file.line,
+                    },
+                ),
+                None => {
+                    let path = file.path;
+                    app.ui.toasts.error(tf!(
+                        "{path} is not in the folder of this thread.",
+                        "{path} n’est pas dans le dossier de ce fil."
+                    ));
+                }
+            }
+        });
+    }
+
+    fn follow(self, link: Link) {
+        match link {
+            Link::Url(url) => crate::panel::browser::open_link(self.app, &url),
+            Link::File(file) => self.open_file(file),
+        }
     }
 
     pub(super) fn mouse_down(self, event: &MouseEvent) {
@@ -81,9 +141,9 @@ impl View {
         };
         if opens
             && button == 0
-            && let Some(url) = self.link(spot)
+            && let Some(link) = self.link(spot)
         {
-            return crate::panel::browser::open_link(self.app, &url);
+            return self.follow(link);
         }
         if button <= 2 && self.report(Pointer::Press(button), spot, event) {
             let drag = Drag::Report(button, (spot.col, spot.row));
@@ -257,24 +317,41 @@ impl View {
             let prefix = if self.app.commands.is_mac() {
                 "⌘"
             } else {
-                "Ctrl+Shift+"
+                t!("Ctrl+Shift+", "Ctrl+Maj+")
             };
             Some(format!("{prefix}{key}"))
         };
         let mut entries: Vec<MenuEntry> = Vec::new();
-        if let Some(url) = self.locate(event).and_then(|spot| self.link(spot)) {
-            let open = url.clone();
-            entries.extend([
-                MenuEntry::item(t!("Open link", "Ouvrir le lien"), move || {
-                    crate::panel::browser::open_link(self.app, &open);
-                })
-                .into(),
-                MenuEntry::item(common::COPY_LINK.get(), move || {
-                    crate::ui::copy(self.app, url.clone(), common::LINK.get());
-                })
-                .into(),
-                MenuEntry::Separator,
-            ]);
+        match self.locate(event).and_then(|spot| self.link(spot)) {
+            Some(Link::Url(url)) => {
+                let open = url.clone();
+                entries.extend([
+                    MenuEntry::item(t!("Open link", "Ouvrir le lien"), move || {
+                        crate::panel::browser::open_link(self.app, &open);
+                    })
+                    .into(),
+                    MenuEntry::item(common::COPY_LINK.get(), move || {
+                        crate::ui::copy(self.app, url.clone(), common::LINK.get());
+                    })
+                    .into(),
+                    MenuEntry::Separator,
+                ]);
+            }
+            Some(Link::File(file)) => {
+                let path = file.path.clone();
+                entries.extend([
+                    MenuEntry::item(t!("Open file", "Ouvrir le fichier"), move || {
+                        self.open_file(file.clone());
+                    })
+                    .into(),
+                    MenuEntry::item(common::COPY_PATH.get(), move || {
+                        crate::ui::copy(self.app, path.clone(), common::PATH.get());
+                    })
+                    .into(),
+                    MenuEntry::Separator,
+                ]);
+            }
+            None => {}
         }
         if let Some(text) = self.selected() {
             entries.extend([

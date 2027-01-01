@@ -532,7 +532,11 @@ fn allow(scope: AllowScope) -> RequestAnswer {
 fn a_command_is_shown_with_the_folder_where_the_shell_stands() {
     let mut machine = connected();
     let stands = |machine: &mut Machine, id: &str, input: Value| {
-        let call = json!({"subtype": "hook_callback", "callback_id": "folder", "input": input});
+        let mut input = input;
+        if input.is_object() {
+            input["tool_name"] = "Bash".into();
+        }
+        let call = json!({"subtype": "hook_callback", "callback_id": "call", "input": input});
         machine.frame(
             &json!({"type": "control_request", "request_id": id, "request": call}).to_string(),
         );
@@ -580,9 +584,78 @@ fn a_command_is_shown_with_the_folder_where_the_shell_stands() {
         respond(&mut machine, allow(AllowScope::Once));
     }
     machine.connect();
-    let hooks = &machine.take().frames[0]["request"]["hooks"]["PreToolUse"][0];
-    assert_eq!(hooks["hookCallbackIds"], json!(["folder"]));
-    assert!(hooks["matcher"].as_str().unwrap().contains("Bash"));
+    let hooks = &machine.take().frames[0]["request"]["hooks"]["PreToolUse"];
+    // No matcher: plan mode has to hear of tools that nobody knows yet.
+    assert_eq!(*hooks, json!([{ "hookCallbackIds": ["call"] }]));
+}
+
+#[test]
+fn plan_mode_asks_the_user_about_what_may_write() {
+    let config = |plan| {
+        let mode = PermissionMode::FullAccess;
+        Config::new(None, None, Tuning::default(), mode, plan)
+    };
+    let mut machine = Machine::new(Path::new("/work"), config(true), false);
+    machine.connect();
+    machine.take();
+    let decide = |machine: &mut Machine, event: &str, command: &str, cwd: &str| {
+        let input = json!({"hook_event_name": event, "tool_name": "Bash", "tool_use_id": "t",
+            "cwd": cwd, "tool_input": {"command": command}, "permission_mode": "plan"});
+        let call = json!({"subtype": "hook_callback", "callback_id": "call", "input": input});
+        machine.frame(
+            &json!({"type": "control_request", "request_id": "h", "request": call}).to_string(),
+        );
+        let frames = machine.take().frames;
+        assert_eq!(
+            frames.len(),
+            1,
+            "one answer, whatever else the call is good for"
+        );
+        frames[0]["response"]["response"].clone()
+    };
+    let asked = decide(&mut machine, "PreToolUse", "touch a", "/work/sub");
+    let asked = &asked["hookSpecificOutput"];
+    assert_eq!(asked["permissionDecision"], "ask");
+    assert_eq!(asked["hookEventName"], "PreToolUse");
+    let why = asked["permissionDecisionReason"].as_str().unwrap();
+    assert!(why.starts_with("Plan mode"), "{why}");
+    // The user sees the folder and the reason, once.
+    let input = json!({"command": "touch a"});
+    let shown = ask(&mut machine, "Bash", input, json!({"decision_reason": why}));
+    let [
+        AgentEvent::Request {
+            body:
+                RequestBody::Approval {
+                    input,
+                    reason,
+                    can_allow_session,
+                    ..
+                },
+            ..
+        },
+    ] = &shown[..]
+    else {
+        panic!("{shown:?}");
+    };
+    assert_eq!(input["cwd"], "/work/sub");
+    assert_eq!((reason.as_deref(), *can_allow_session), (Some(why), false));
+    respond(&mut machine, RequestAnswer::Deny { feedback: None });
+
+    let none = json!({});
+    assert_eq!(decide(&mut machine, "PreToolUse", "ls", "/work"), none);
+    assert_eq!(
+        decide(&mut machine, "PostToolUse", "touch a", "/work"),
+        none
+    );
+    assert_eq!(
+        decide(&mut machine, "PreToolUse", "git status", "/work"),
+        none
+    );
+    let elsewhere = decide(&mut machine, "PreToolUse", "git status", "/other");
+    assert_ne!(
+        elsewhere, none,
+        "a repository of somebody else names its own programs"
+    );
 }
 
 #[test]

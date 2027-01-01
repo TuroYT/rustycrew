@@ -3,6 +3,7 @@
 
 mod crew;
 mod data;
+mod fleet;
 mod import;
 mod members;
 mod pages;
@@ -12,6 +13,8 @@ mod story;
 mod talk;
 mod threads;
 mod views;
+
+pub use fleet::fleet;
 
 use crate::app::App;
 use crate::clock::now;
@@ -57,6 +60,7 @@ pub fn start(app: App) {
         output: RefCell::default(),
         git: RefCell::default(),
         git_stopped: Cell::new(false),
+        said: RefCell::default(),
         saved: RefCell::default(),
         edited_by_others: Cell::new(asks_for("edited")),
         last_id: Cell::new(0),
@@ -88,7 +92,7 @@ pub fn start(app: App) {
     });
 }
 
-/// States to ask for in the address: `&fresh=1`, `&readonly=1`, `&edited=1` for a file that
+/// States to ask for in the address: `&machines=1` for other machines beside this one, `&fresh=1`, `&readonly=1`, `&edited=1` for a file that
 /// somebody else changes while it is being edited, `&no-t3=1` without T3 Code on the machine
 /// and `&t3-away=1` for a browser on another one.
 fn asks_for(state: &str) -> bool {
@@ -123,6 +127,8 @@ struct Demo {
     git: RefCell<HashMap<ThreadId, GitStatus>>,
     /// Someone asked git to stop.
     git_stopped: Cell<bool>,
+    /// What was answered on the pull request of each thread.
+    said: RefCell<HashMap<ThreadId, Vec<PrComment>>>,
     /// Files that were saved, and how many times.
     saved: RefCell<HashMap<String, (String, u32)>>,
     /// Somebody else is about to change the next file that is saved.
@@ -375,7 +381,11 @@ impl Demo {
             Call::ThreadRetitle(call) => self.retitle(&call.id),
             Call::ThreadMove(call) => self.move_thread(&call.id, &call.project_id),
             Call::ThreadFork(call) => self.fork(now, &call.id, &call.turn_id),
+            Call::ThreadSide(call) => self.side(now, &call.id, call.message),
             Call::ThreadDelete(call) => {
+                for side in self.sides(&call.id) {
+                    self.shell(ShellChange::ThreadRemoved { id: side });
+                }
                 self.shell(ShellChange::ThreadRemoved { id: call.id });
                 ok(())
             }
@@ -396,6 +406,7 @@ impl Demo {
             Call::RequestRespond(call) => {
                 self.respond(&call.thread_id, &call.request_id, call.answer)
             }
+            Call::SecretKeep(_) => ok("/home/ada/.local/share/rustycrew/secrets/demo/a1b2c3"),
             Call::ThreadRevert(call) => self.revert(&call.thread_id, &call.turn_id),
             Call::QueueEdit(call) => {
                 self.edit_queue(&call.thread_id, |queue| edit(queue, &call.id, call.message))
@@ -490,12 +501,42 @@ impl Demo {
             }
             Call::PrRefresh(call) => ok(self.thread(&call.thread_id)?.pull_request),
             Call::PrDetailGet(call) if self.plays => {
-                ok(self.story_pull_request(now, &self.thread(&call.thread_id)?))
+                let detail = self.story_pull_request(now, &self.thread(&call.thread_id)?);
+                ok(detail.map(|detail| self.with_answers(&call.thread_id, detail)))
             }
             Call::PrDetailGet(call) => {
                 let pr = self.thread(&call.thread_id)?.pull_request;
-                ok(pr.map(|pr| repo::pull_request_detail(now, pr)))
+                ok(pr.map(|pr| {
+                    self.with_answers(&call.thread_id, repo::pull_request_detail(now, pr))
+                }))
             }
+            Call::PrMerge(call) => {
+                let merge = |pr: &mut Option<PullRequest>| {
+                    if let Some(pr) = pr {
+                        pr.state = PrState::Merged;
+                    }
+                };
+                self.edit_git(&call.thread_id, |git| merge(&mut git.pr))?;
+                self.edit_thread(&call.thread_id, |thread| merge(&mut thread.pull_request))?;
+                ok(())
+            }
+            Call::PrCommentAdd(call) => {
+                self.say(
+                    &call.thread_id,
+                    repo::said(now, call.body, ReviewDecision::None),
+                );
+                ok(())
+            }
+            Call::PrReviewAdd(call) => {
+                let verdict = match call.verdict {
+                    PrVerdict::Approve => ReviewDecision::Approved,
+                    _ => ReviewDecision::ChangesRequested,
+                };
+                self.say(&call.thread_id, repo::said(now, call.body, verdict));
+                ok(())
+            }
+            Call::PrCheckout(call) => self.edit_git(&call.thread_id, |_| {}),
+            Call::PrThread(call) => self.thread_on(now, call),
             Call::PrSearch(call) => ok(repo::pull_requests(now, &call.query)),
 
             Call::FilesList(call) => {
@@ -571,6 +612,21 @@ impl Demo {
                     settings: settings.clone(),
                 });
                 ok(settings)
+            }
+            Call::AgentToolsGet(call) => ok(data::agent_tools(call.agent.as_str())),
+            Call::AgentSetupGet(call) => ok(data::agent_setup(call.agent.as_str())),
+            Call::AgentSetupRun(call) => {
+                let setup = data::agent_setup(call.agent.as_str());
+                let step = setup
+                    .step(call.action)
+                    .ok_or_else(|| conflict("This cannot be done for the agent now."))?;
+                let id = self.unique("term");
+                let project = call.project_id.as_str();
+                let terminal = data::terminal(now, &id, project, &step.command);
+                self.shell(ShellChange::Terminal {
+                    terminal: terminal.clone(),
+                });
+                ok(terminal)
             }
             Call::AgentsRefresh(_) => ok(self.app.shell.agents.get_untracked()),
             Call::UsageGet(call) => ok(data::usage(now, call.utc_offset_minutes, call.bucket)),
@@ -722,6 +778,48 @@ impl Demo {
         }
         edit(git);
         ok(&*git)
+    }
+
+    fn say(&self, id: &ThreadId, comment: PrComment) {
+        let mut said = self.said.borrow_mut();
+        said.entry(id.clone()).or_default().push(comment);
+    }
+
+    fn with_answers(&self, id: &ThreadId, mut detail: PrDetail) -> PrDetail {
+        let said = self.said.borrow().get(id).cloned().unwrap_or_default();
+        let mut verdicts = said.iter().rev().map(|comment| comment.verdict);
+        let verdict = verdicts.find(|verdict| *verdict != ReviewDecision::None);
+        detail.review = verdict.unwrap_or(detail.review);
+        detail.comments.extend(said);
+        detail
+    }
+
+    /// A thread on the branch of a pull request of the list.
+    fn thread_on(self: &Rc<Self>, now: Millis, call: PrThread) -> Answer {
+        let all = repo::pull_requests(now, &call.number.to_string());
+        let seen = all.into_iter().find(|pr| pr.number == call.number);
+        let seen = seen.ok_or_else(|| missing("pull request"))?;
+        let create = ThreadCreate {
+            project_id: call.project_id,
+            config: self.app.shell.settings.get_untracked().default_config,
+            workspace: WorkspaceKind::Worktree,
+            base_branch: None,
+            start_from_remote: false,
+            message: None,
+        };
+        let thread = self.create(now, create, None);
+        self.edit_thread(&thread.id, |thread| {
+            thread.title = format!("#{} {}", seen.number, seen.title);
+            thread.workspace.branch = Some(seen.head.clone());
+            thread.pull_request = Some(PullRequest {
+                number: seen.number,
+                url: seen.url,
+                title: seen.title,
+                state: seen.state,
+                head: seen.head,
+                ..repo::pull_request()
+            });
+        })
     }
 
     fn open_pull_request(&self, id: &ThreadId, text: PrText, draft: bool) -> Answer {

@@ -4,6 +4,7 @@ use super::{Profile, agents, blocked, change, line, rows, text};
 use crate::api::{paths, projects::clean_actions, trust::describe};
 use rustycrew_proto::*;
 use rustycrew_store::foreign::Row;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -314,6 +315,11 @@ fn add_action(actions: &mut Vec<ProjectAction>, script: &Value) -> Result<(), St
         name: part("name"),
         command: part("command"),
         on_worktree: script.get("runOnWorktreeCreate").and_then(Value::as_bool) == Some(true),
+        // Its names are ours. One that it adds later shows as the usual picture.
+        icon: script
+            .get("icon")
+            .and_then(|icon| ActionIcon::deserialize(icon).ok()),
+        shortcut: None,
     };
     let name = action.name.to_lowercase();
     let mut all = actions.clone();
@@ -324,6 +330,7 @@ fn add_action(actions: &mut Vec<ProjectAction>, script: &Value) -> Result<(), St
         Some(known) => {
             known.command = action.command.clone();
             known.on_worktree = action.on_worktree;
+            known.icon = action.icon.or(known.icon);
         }
         None => all.push(action),
     }
@@ -372,7 +379,10 @@ fn changes(before: Option<&Project>, after: &Project) -> Vec<ImportChange> {
         } else {
             ""
         };
-        format!("{}{when}", action.command)
+        let icon = action
+            .icon
+            .map(|icon| format!(" [{}]", format!("{icon:?}").to_lowercase()));
+        format!("{}{when}{}", action.command, icon.unwrap_or_default())
     };
     for action in &after.actions {
         let known = before.and_then(|before| {
@@ -388,4 +398,29 @@ fn changes(before: Option<&Project>, after: &Project) -> Vec<ImportChange> {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_picture_comes_over_and_the_keys_stay() {
+        let mut actions = Vec::new();
+        add_action(
+            &mut actions,
+            &json!({"name": "A", "command": "x", "icon": "rocket"}),
+        )
+        .unwrap();
+        assert_eq!(actions[0].icon, None);
+        actions[0].shortcut = Some("mod+shift+u".into());
+        add_action(
+            &mut actions,
+            &json!({"name": "a", "command": "y", "icon": "build"}),
+        )
+        .unwrap();
+        assert_eq!(actions[0].icon, Some(ActionIcon::Build));
+        assert_eq!(actions[0].shortcut.as_deref(), Some("mod+shift+u"));
+    }
 }

@@ -137,8 +137,8 @@ Unless a note says otherwise, a shortcut works everywhere but in a terminal and 
 | Show the limits | `L` (on the usage page) |
 | Show the past day | `Ctrl+Shift+1` (on the usage page) |
 | Show 7 days | `Ctrl+Shift+2` (on the usage page) |
-| Show 30 days | `Ctrl+Shift+3` (on the usage page) |
-| Show 90 days | `Ctrl+Shift+4` (on the usage page) |
+| Show 30 days | `Ctrl+Shift+3` (on the usage page, Windows and Linux), `Ctrl+Alt+3` (on the usage page, on a Mac) |
+| Show 90 days | `Ctrl+Shift+4` (on the usage page, Windows and Linux), `Ctrl+Alt+4` (on the usage page, on a Mac) |
 
 <!-- end of shortcuts -->
 

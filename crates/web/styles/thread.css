@@ -1188,6 +1188,26 @@ button.read-path:hover {
 .approval-note {
   color: var(--warning-foreground);
 }
+.approval-asked > .field {
+  width: min(100%, 28rem);
+}
+/* The card has the colour of a field. */
+.approval-asked .input {
+  background: var(--background);
+}
+.secret-label,
+.secret-pasted {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.secret-label > label {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 .approval-refused {
   margin-top: 0.75rem;
   color: var(--muted-foreground);
@@ -1420,6 +1440,9 @@ button.read-path:hover {
   color: var(--search-match-active-foreground);
 }
 .selection-reply {
+  display: flex;
+  gap: 0.25rem;
+  width: max-content;
   position: fixed;
   z-index: 40;
   padding-bottom: 0.375rem;

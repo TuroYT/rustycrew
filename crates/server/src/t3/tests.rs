@@ -14,6 +14,13 @@ use rustycrew_proto::rpc::*;
 use serde_json::json;
 use std::{fs, path::Path};
 
+/// The home of the person. An account folder has to be absolute, which takes a drive on Windows.
+const HOME: &str = if cfg!(windows) {
+    r"C:\Users\ada"
+} else {
+    "/home/ada"
+};
+
 /// A folder of T3 Code. Projects are `(id, title, folder, others)`.
 struct Theirs {
     dir: tempfile::TempDir,
@@ -76,7 +83,7 @@ impl Theirs {
     }
 
     fn read(&self) -> Profile {
-        read(self.path(), Path::new("/home/ada")).unwrap()
+        read(self.path(), Path::new(HOME)).unwrap()
     }
 }
 
@@ -168,7 +175,7 @@ fn a_whole_setup_is_previewed() {
     };
     assert_eq!(told(work, "Program").as_deref(), Some("claude"));
     let config = told(work, "CLAUDE_CONFIG_DIR").unwrap();
-    assert_eq!(Path::new(&config), Path::new("/home/ada/.claude-work"));
+    assert_eq!(Path::new(&config), Path::new(HOME).join(".claude-work"));
     assert_eq!(told(work, "PLAIN").as_deref(), Some("value not shown"));
     assert_eq!(told(work, "Models added").as_deref(), Some("m1, m2"));
     assert!(work.notes[0].contains("ANTHROPIC_KEY, OTHER_KEY"));
@@ -223,7 +230,7 @@ fn a_whole_setup_is_previewed() {
     let cafe = line("project:p1");
     assert_eq!(
         told(cafe, "Action “Test”").as_deref(),
-        Some("npm test (runs in each new worktree)")
+        Some("npm test (runs in each new worktree) [test]")
     );
     assert_eq!(
         cafe.notes.len(),
@@ -246,6 +253,35 @@ fn a_whole_setup_is_previewed() {
     }
 }
 
+#[tokio::test]
+async fn two_accounts_in_one_folder_do_not_stop_the_rest() {
+    let world = World::new().await;
+    let theirs = Theirs::new();
+    let folder = theirs.folder("account");
+    let claude = |home: &str| json!({ "driver": "claudeAgent", "config": { "homePath": home } });
+    theirs.put(
+        "settings.json",
+        json!({
+            "branchNamePrefix": "ada",
+            "defaultModelSelection": { "instanceId": "two", "model": "m" },
+            "providerInstances": { "one": claude(&folder), "two": claude(&folder) },
+        }),
+    );
+    let plan = plan_of(&theirs);
+    assert_eq!(find_line(&plan, "agent:one").state, ImportState::New);
+    let two = find_line(&plan, "agent:two");
+    assert_eq!(two.state, ImportState::Blocked);
+    assert!(two.notes[0].contains("already belongs to"), "{two:?}");
+
+    let stored = world.app.store.settings().await.unwrap();
+    let (next, _) = settings(&stored, &theirs.read(), Pick::All);
+    assert!(!next.agents.contains_key(&AgentId::new("two")));
+    assert_ne!(next.default_config.agent.as_str(), "two");
+    let saved = world.save(next).await.unwrap();
+    assert!(saved.agents.contains_key(&AgentId::new("one")));
+    assert!(saved.branch_prefix.starts_with("ada"));
+}
+
 #[test]
 fn what_is_absent_is_never_filled_in() {
     let theirs = Theirs::new();
@@ -260,7 +296,7 @@ fn what_is_absent_is_never_filled_in() {
 #[test]
 fn a_folder_without_data_and_files_that_are_broken() {
     let theirs = Theirs::new();
-    let error = read(theirs.path(), Path::new("/home/ada")).unwrap_err();
+    let error = read(theirs.path(), Path::new(HOME)).unwrap_err();
     assert_eq!(error.code, ErrorCode::NotFound);
     assert!(read(&theirs.path().join("none"), Path::new("/")).is_err());
 
@@ -430,6 +466,27 @@ fn what_an_agent_has_anyway_is_no_change() {
 }
 
 #[test]
+fn copilot_keeps_its_name_and_a_second_one_speaks_acp() {
+    let theirs = Theirs::new();
+    let copilot =
+        |binary: &str| json!({"driver": "githubCopilot", "config": {"binaryPath": binary}});
+    theirs.put(
+        "settings.json",
+        json!({"providerInstances": {"githubCopilot": copilot("copilot"),
+            "copilot": copilot("/opt/copilot")}}),
+    );
+    let (next, _) = settings(&Settings::default(), &theirs.read(), Pick::All);
+    assert!(
+        !next.agents.contains_key(&AgentId::new("copilot")),
+        "the built-in one"
+    );
+    let second = &next.agents[&AgentId::new("copilot-t3")];
+    assert_eq!(second.driver, Some(Driver::Acp));
+    assert_eq!(second.command, "/opt/copilot");
+    assert_eq!(second.args, ["--acp"]);
+}
+
+#[test]
 fn worktrees_are_not_projects() {
     let theirs = Theirs::new();
     let own = theirs.path().join("worktrees/app/one");
@@ -535,6 +592,7 @@ async fn importing_does_what_the_preview_says_and_nothing_the_second_time() {
         .find(|project| project.name == "Café ☕")
         .unwrap();
     assert_eq!(cafe.actions.len(), 1);
+    assert_eq!(cafe.actions[0].icon, Some(ActionIcon::Test));
     assert_eq!(
         cafe.default_config.as_ref().unwrap().agent.as_str(),
         "codex"

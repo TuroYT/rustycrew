@@ -6,6 +6,10 @@
 //! ```ignore
 //! app.commands.on("thread.stop", move || app.run(TurnInterrupt { thread_id: id.clone() }));
 //! ```
+//!
+//! A side conversation shows beside the thread, with a message field and questions of its own.
+//! Its commands are apart, see [`Commands::beside`]: the keyboard reaches them while the focus
+//! is in it.
 
 pub mod rules;
 
@@ -14,7 +18,7 @@ pub use rustycrew_proto::shortcuts::{CATALOG, Context, NAMES, Spec, When, WhenEr
 use crate::keys::{Chord, Stroke};
 use leptos::prelude::*;
 use rules::Rule;
-use rustycrew_proto::Settings;
+use rustycrew_proto::{Settings, ThreadId};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
@@ -24,7 +28,19 @@ type Handler = Rc<dyn Fn()>;
 struct Entry {
     key: u64,
     id: &'static str,
+    /// Of the side conversation, see [`Commands::beside`].
+    beside: bool,
     run: Handler,
+}
+
+/// The entry that answers a command, in the scope it is asked from. What a side conversation
+/// does not answer, the page does; the other way round, never.
+fn answering<'a>(entries: &'a [Entry], id: &str, beside: bool) -> Option<&'a Entry> {
+    let of = |beside| {
+        let mut latest = entries.iter().rev();
+        latest.find(move |entry| entry.id == id && entry.beside == beside)
+    };
+    of(beside).or_else(|| of(false))
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +51,21 @@ pub struct Commands {
     desktop: Signal<bool>,
     handlers: StoredValue<Rc<RefCell<Vec<Entry>>>, LocalStorage>,
     last_key: StoredValue<u64>,
+    beside: bool,
+}
+
+/// Marks the root of a side conversation, with the id of its thread.
+const BESIDE: &str = "data-beside"; // not translated
+
+fn side_around(element: &web_sys::Element) -> Option<String> {
+    let root = element.closest("[data-beside]").ok()??;
+    root.get_attribute(BESIDE)
+}
+
+/// The side conversation that holds the focus.
+pub fn side_with_focus() -> Option<ThreadId> {
+    let focused = document().active_element()?;
+    side_around(&focused).map(Into::into)
 }
 
 impl Commands {
@@ -45,7 +76,40 @@ impl Commands {
             desktop: crate::layout::media("(display-mode: standalone), (display-mode: fullscreen)"),
             handlers: StoredValue::new_local(Rc::default()),
             last_key: StoredValue::new(0),
+            beside: false,
         }
+    }
+
+    /// Those of the side conversation: what is given an effect through them is reached from
+    /// there only, and what it does not answer is left to the page.
+    #[must_use]
+    pub fn beside(self) -> Self {
+        Self {
+            beside: true,
+            ..self
+        }
+    }
+
+    pub fn is_beside(&self) -> bool {
+        self.beside
+    }
+
+    /// Whether an element is in the part of the page that these commands are for. Two
+    /// conversations listen to the same window: each takes what happens in it, and the main
+    /// one what happens nowhere.
+    pub fn hold(&self, element: Option<&web_sys::Element>) -> bool {
+        element.and_then(side_around).is_some() == self.beside
+    }
+
+    /// Same, for what an event happened to.
+    pub fn take(&self, event: &web_sys::Event) -> bool {
+        let target = event.target();
+        self.hold(target.as_ref().and_then(|target| target.dyn_ref()))
+    }
+
+    /// Whether the focus is in that part of the page.
+    pub fn have_focus(&self) -> bool {
+        side_with_focus().is_some() == self.beside
     }
 
     pub fn is_mac(&self) -> bool {
@@ -64,6 +128,7 @@ impl Commands {
         self.handlers.get_value().borrow_mut().push(Entry {
             key,
             id,
+            beside: self.beside,
             run: Rc::new(run),
         });
         let handlers = self.handlers;
@@ -77,8 +142,7 @@ impl Commands {
     fn handler(&self, id: &str) -> Option<Handler> {
         let handlers = self.handlers.get_value();
         let handlers = handlers.borrow();
-        let entry = handlers.iter().rev().find(|entry| entry.id == id)?;
-        Some(entry.run.clone())
+        answering(&handlers, id, self.beside).map(|entry| entry.run.clone())
     }
 
     /// Runs a command. Returns false when nothing on screen answers it.
@@ -88,6 +152,20 @@ impl Commands {
             run();
         }
         handler.is_some()
+    }
+
+    /// Runs a command of the side conversation alone: false until it is on screen.
+    pub fn run_beside(&self, id: &str) -> bool {
+        let handlers = self.handlers.get_value();
+        let found = {
+            let handlers = handlers.borrow();
+            let entry = answering(&handlers, id, true).filter(|entry| entry.beside);
+            entry.map(|entry| entry.run.clone())
+        };
+        if let Some(run) = &found {
+            run();
+        }
+        found.is_some()
     }
 
     /// Whether a command would do something now.
@@ -117,7 +195,12 @@ impl Commands {
     }
 
     /// Listens to the whole page. `context` is read at each stroke.
-    pub fn listen(self, context: impl Fn() -> Context + 'static) {
+    /// `own` gives what the user bound to these keys outside the catalog, which wins.
+    pub fn listen<F: FnOnce()>(
+        self,
+        context: impl Fn() -> Context + 'static,
+        own: impl Fn(&Stroke, &Context) -> Option<F> + 'static,
+    ) {
         let on_key = move |event: web_sys::KeyboardEvent| {
             // Menus and dialogs handle their own keys.
             if event.default_prevented() || event.is_composing() || layer_is_open() {
@@ -134,14 +217,29 @@ impl Commands {
             if event.key() == "Escape" && (is_covered || takes_escape()) {
                 return;
             }
+            // A key held down must not open a terminal at each repeat.
+            if let Some(run) = own(&stroke, &context) {
+                event.prevent_default();
+                event.stop_propagation();
+                if !event.repeat() {
+                    run();
+                }
+                return;
+            }
+            let commands = match side_with_focus() {
+                Some(_) => self.beside(),
+                None => self,
+            };
             let found = self.rules.with_untracked(|rules| {
-                rules::find(rules, &stroke, &context, |id| self.handler(id).is_some())
-                    .map(str::to_owned)
+                rules::find(rules, &stroke, &context, |id| {
+                    commands.handler(id).is_some()
+                })
+                .map(str::to_owned)
             });
             if let Some(id) = found {
                 event.prevent_default();
                 event.stop_propagation();
-                self.run(&id);
+                commands.run(&id);
             }
         };
         // Capturing, so that a terminal does not swallow our shortcuts first.
@@ -234,5 +332,40 @@ fn has_selection(element: &web_sys::Element) -> bool {
             .ok()
             .flatten()
             .is_some_and(|selection| !selection.is_collapsed()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(key: u64, id: &'static str, beside: bool) -> Entry {
+        Entry {
+            key,
+            id,
+            beside,
+            run: Rc::new(|| ()),
+        }
+    }
+
+    #[test]
+    fn a_side_conversation_answers_first_from_within_and_never_from_outside() {
+        let entries = [
+            entry(1, "composer.focus", false),
+            entry(2, "composer.focus", false),
+            entry(3, "composer.focus", true),
+            entry(4, "palette.open", false),
+            entry(5, "queue.edit", true),
+        ];
+        let found = |id, beside| answering(&entries, id, beside).map(|entry| entry.key);
+        // The most recent of the page, although the side came after it.
+        assert_eq!(found("composer.focus", false), Some(2));
+        assert_eq!(found("composer.focus", true), Some(3));
+        // The rest of the page still answers from there.
+        assert_eq!(found("palette.open", true), Some(4));
+        assert_eq!(found("queue.edit", true), Some(5));
+        assert_eq!(found("queue.edit", false), None);
+        assert_eq!(found("nope", true), None);
+        assert!(answering(&[], "nope", false).is_none());
     }
 }

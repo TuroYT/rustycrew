@@ -57,6 +57,16 @@ again from a terminal where the agent works.
 | The turn was interrupted | The server was stopped while the agent worked. Send a message to go on. |
 | A new skill or MCP server is missing | **Restart the agent** in the menu of the thread's title. |
 
+## The computer falls asleep while agents work
+
+**Keep the computer awake** in **Settings > General** says under the switch what is wrong, and the log
+of the server gives the system's own words.
+
+- Linux needs `systemd-inhibit`. Over SSH, or in a service of a user who is not logged in, the system
+  may refuse to let a program block sleep.
+- Closing the lid of a laptop, or asking for sleep yourself, may still put it to sleep.
+- A server inside WSL cannot keep Windows awake. Run the Windows version instead.
+
 ## Git and pull requests
 
 See [When it refuses](changes-and-git.md#when-it-refuses).

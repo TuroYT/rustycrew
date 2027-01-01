@@ -1,6 +1,6 @@
 //! Settings, usage and the list of devices.
 
-use super::{Reply, invalid, paths};
+use super::{Reply, accounts, invalid, mcp_servers, paths};
 use crate::{Shared, util::internal};
 use rustycrew_proto::{rpc::*, *};
 use tokio::sync::Mutex;
@@ -31,7 +31,9 @@ pub async fn save(app: &Shared, device: &Device, changes: &SettingsPatch) -> Rep
     let seen = stored.for_client(device.access);
     let mut settings = changes.apply(&seen)?.keep_hidden(&stored);
     settings.migrate_keybindings();
+    let folders = accounts::settle(&mut settings, &stored)?;
     validate(app, &settings)?;
+    accounts::create(&folders)?;
     app.store.settings_save(&settings).await.map_err(internal)?;
     if settings.auto_resume != stored.auto_resume {
         app.engine.ring_alarm();
@@ -59,13 +61,21 @@ fn validate(app: &Shared, settings: &Settings) -> Reply<()> {
             "Threads can settle after {MAX_SETTLE_DAYS} days at most. Use 0 to turn it off."
         )));
     }
+    let presets = &settings.snooze_presets;
+    if presets.len() > MAX_SNOOZE_PRESETS || !presets.iter().all(|preset| preset.is_valid()) {
+        return Err(invalid(format!(
+            "The snooze menu takes {MAX_SNOOZE_PRESETS} options at most, each from 1 minute to a year, or at a time of day."
+        )));
+    }
     if settings.commit_instructions.chars().count() > MAX_TEXT_CHARS {
         return Err(invalid(format!(
             "The instructions for commit messages can have {MAX_TEXT_CHARS} characters at most."
         )));
     }
+    check_bots(&settings.wake_bots)?;
     check_dictation(&settings.dictation)?;
     check_agents(settings)?;
+    mcp_servers::check(settings)?;
     check_keybindings(settings)?;
     check_known_agent(
         app,
@@ -77,6 +87,19 @@ fn validate(app: &Shared, settings: &Settings) -> Reply<()> {
         check_known_agent(app, settings, &writer.agent, "agent that writes texts")?;
     }
     Ok(())
+}
+
+fn check_bots(bots: &[String]) -> Reply<()> {
+    if bots.len() > MAX_BOTS {
+        return Err(invalid(format!("Name {MAX_BOTS} bots at most.")));
+    }
+    match bots.iter().find(|bot| !is_login(bot)) {
+        Some(bad) => Err(invalid(format!(
+            "“{}” is not the name of a GitHub account.",
+            crate::util::first_chars(bad, 60)
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn check_dictation(dictation: &DictationSettings) -> Reply<()> {
@@ -172,6 +195,7 @@ pub(crate) fn check_agent(name: &str, agent: &AgentSettings) -> Reply<()> {
             "The agent {name} has too many arguments, variables or models."
         )));
     }
+    mcp_servers::check_off(name, agent)?;
     for (key, value) in &agent.env {
         let valid = key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');

@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// Used to shorten the paths an agent reports and to tell whether one is inside.
 #[derive(Clone, Debug)]
-pub(super) struct Root {
+pub(crate) struct Root {
     /// As the user gave it.
     path: PathBuf,
     /// With links resolved, which is how agents report paths.
@@ -33,32 +33,45 @@ impl Root {
     /// Whether the path leads to a place inside the folder, links and `..` included.
     /// Relative paths are taken from the folder.
     pub fn contains(&self, wanted: &str) -> bool {
+        self.inside(wanted).is_some()
+    }
+
+    /// The names that lead there from the folder, links and `..` applied. `None` outside.
+    pub fn inside(&self, wanted: &str) -> Option<Vec<String>> {
         if wanted.is_empty() {
-            return false;
+            return None;
         }
         let wanted = Path::new(wanted);
         // Windows reads `file:stream`, `NUL` and the like as something else than a file here.
         let is_odd = |part: Component<'_>| matches!(part, Component::Normal(name) if !name.to_str().is_some_and(path::is_plain_name));
         if cfg!(windows) && wanted.components().any(is_odd) {
-            return false;
+            return None;
         }
         // Only asking whether `\\server\share` is there tells that server who the user is.
         if wanted.is_absolute() && !path::is_same_disk(wanted, &self.real) {
-            return false;
+            return None;
         }
         let full = if wanted.is_absolute() {
             wanted.to_owned()
         } else {
             self.real.join(wanted)
         };
-        resolve(&full).starts_with(&self.real)
+        let full = resolve(&full)?;
+        let inside = full.strip_prefix(&self.real).ok()?;
+        let names = inside.components();
+        Some(
+            names
+                .map(|name| name.as_os_str().to_string_lossy().into_owned())
+                .collect(),
+        )
     }
 }
 
 /// The path with `..` applied and links followed as far as the file system knows them,
 /// step by step as the system would: a file that does not exist yet is judged by the
-/// folder it will be created in.
-fn resolve(path: &Path) -> PathBuf {
+/// folder it will be created in. `None` for a link to nothing: writing to it makes a file
+/// wherever it points.
+fn resolve(path: &Path) -> Option<PathBuf> {
     let mut current = PathBuf::new();
     for component in path.components() {
         match component {
@@ -69,13 +82,15 @@ fn resolve(path: &Path) -> PathBuf {
             Component::CurDir => {}
             other => {
                 current.push(other);
-                if let Ok(real) = path::canonicalize(&current) {
-                    current = real;
+                match path::canonicalize(&current) {
+                    Ok(real) => current = real,
+                    Err(_) if current.is_symlink() => return None,
+                    Err(_) => {}
                 }
             }
         }
     }
-    current
+    Some(current)
 }
 
 #[cfg(test)]
@@ -118,6 +133,31 @@ mod tests {
             assert!(!root.contains(odd), "{odd}");
         }
         assert!(!root.contains(""), "an empty path is not a place");
+    }
+
+    #[test]
+    fn the_way_inside_is_told_with_links_followed() {
+        let (dir, root) = root();
+        std::fs::create_dir_all(dir.path().join(".git/hooks")).unwrap();
+        let link = dir.path().join("link");
+        rustycrew_platform::testing::link_folder(&dir.path().join(".git"), &link);
+        assert_eq!(
+            root.inside("link/hooks/new").unwrap(),
+            [".git", "hooks", "new"]
+        );
+        assert_eq!(root.inside("a/../b").unwrap(), ["b"]);
+        assert_eq!(root.inside("../b"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_nothing_is_not_a_place() {
+        let (dir, root) = root();
+        let outside = tempfile::tempdir().unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(outside.path().join("later"), &link).unwrap();
+        assert!(!root.contains("link"));
+        assert!(!root.contains("link/below"));
     }
 
     #[test]

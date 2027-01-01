@@ -135,6 +135,18 @@ fn common_dir(git: &Path) -> Option<PathBuf> {
     Some(git.join(path_in(&read(&file, MAX_GIT_FILE)?)?))
 }
 
+/// The folder that holds the `.git` around `folder`, and the main folder of that repository, which
+/// is another one for a worktree. Only good for finding settings: a `.git` file can claim anything.
+pub(crate) fn repository_of(folder: &Path) -> Option<(PathBuf, PathBuf)> {
+    let root = folder.ancestors().find(|at| at.join(".git").exists())?;
+    let main = || {
+        let common = canonicalize(common_dir(&git_file(&root.join(".git"))?)?).ok()?;
+        // That of a submodule or of a bare repository has no folder around it to work in.
+        (common.file_name()? == ".git").then(|| common.parent().map(Path::to_owned))?
+    };
+    Some((root.to_owned(), main().unwrap_or_else(|| root.to_owned())))
+}
+
 /// What git takes for a `HEAD`: a link or a line that names a reference, or a commit.
 fn is_head(head: &Path) -> bool {
     if let Ok(target) = head.read_link() {

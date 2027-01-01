@@ -17,8 +17,10 @@ mod effort;
 pub mod field;
 pub mod files;
 pub mod gate;
+mod guard;
 pub mod input;
 mod intake;
+mod keys;
 mod limits;
 pub mod markup;
 mod mentions;
@@ -139,6 +141,13 @@ pub fn insert(app: App, text: &str) {
         _ => return,
     };
     draft.insert_text(text);
+    app.commands.run("composer.focus");
+}
+
+/// Adds text to the message being written in a thread, and goes to it. The field that takes the
+/// focus is that of the conversation `app` belongs to.
+pub fn insert_in(app: App, thread_id: &ThreadId, text: &str) {
+    Draft::of_thread(thread_id.as_str()).insert_text(text);
     app.commands.run("composer.focus");
 }
 
@@ -264,7 +273,9 @@ fn wanted(requests: &[Request]) -> Option<(RequestId, Wanted)> {
         let wanted = match request.body {
             RequestBody::Approval { .. } => Wanted::Approval,
             RequestBody::Plan { .. } => Wanted::Plan,
-            RequestBody::Questions { .. } | RequestBody::Unknown => return None,
+            RequestBody::Questions { .. } | RequestBody::Secret { .. } | RequestBody::Unknown => {
+                return None;
+            }
         };
         Some((request.id.clone(), wanted))
     })
@@ -286,6 +297,7 @@ fn answering(app: App, id: &ThreadId, requests: RwSignal<Vec<Request>>) -> Answe
         requests.with(|requests| asked(requests))
     }));
     let id = id.clone();
+    let thread = id.clone();
     let respond = move |answer: RequestAnswer| {
         let asked = quiz
             .asked
@@ -317,8 +329,9 @@ fn answering(app: App, id: &ThreadId, requests: RwSignal<Vec<Request>>) -> Answe
         quiz,
         can_answer: Signal::derive(move || app.shell.full_access() && app.net.is_live()),
         on_answers: Callback::new(move |()| {
-            respond(RequestAnswer::Answers {
-                answers: quiz.all(),
+            let respond = respond.clone();
+            guard::answers(app, thread.clone(), quiz.all(), quiz.busy, move |answers| {
+                respond(RequestAnswer::Answers { answers });
             });
         }),
         on_dismiss: Callback::new(move |()| dismiss(RequestAnswer::Deny { feedback: None })),
@@ -330,6 +343,7 @@ fn answering(app: App, id: &ThreadId, requests: RwSignal<Vec<Request>>) -> Answe
 #[component]
 pub fn Composer(state: ThreadState) -> impl IntoView {
     let app = use_app();
+    let is_side = app.commands.is_beside();
     let id = state.id.clone();
     let draft = Draft::of_thread(id.as_str());
     let thread = Memo::new({
@@ -428,7 +442,20 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
                         thread.with_untracked(|t| t.as_ref().map(|t| t.project_id.clone()));
                     app.router.go(Route::New { project });
                 }
+                AppCommand::Fork if is_side => app.ui.toasts.info(t!(
+                    "A side conversation cannot be forked. Fork its thread instead.",
+                    "Une conversation à côté ne se bifurque pas. Bifurquez plutôt son fil."
+                )),
                 AppCommand::Fork => fork(app, &id, &turns),
+                AppCommand::Side(ask) if is_side => {
+                    // What was asked stays in the field, ready to be sent here.
+                    restore(app, &id, &ask.text, ask.attachments, ask.comments);
+                    app.ui.toasts.info(t!(
+                        "This already is a side conversation: ask here.",
+                        "C’est déjà une conversation à côté : demandez ici."
+                    ));
+                }
+                AppCommand::Side(ask) => crate::panel::side::start(app, &id, ask),
                 AppCommand::Clear if turns.with_untracked(Vec::is_empty) => {
                     app.ui.toasts.info(t!(
                         "This thread already starts afresh.",
@@ -448,7 +475,9 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
         )
     });
     let has_strip = Memo::new(move |_| {
-        app.prefs.with(|prefs| prefs.composer_context)
+        // A side conversation works where its thread does.
+        !is_side
+            && app.prefs.with(|prefs| prefs.composer_context)
             && thread.with(|thread| {
                 let project = thread
                     .as_ref()
@@ -457,8 +486,10 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
             })
     });
     let read_only = Signal::derive(move || !app.shell.full_access());
-    dock::arrive();
-    arrive_focused(app);
+    if !is_side {
+        dock::arrive();
+        arrive_focused(app);
+    }
 
     view! {
         <Editor

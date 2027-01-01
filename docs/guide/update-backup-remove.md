@@ -9,7 +9,9 @@ order: 25
 
 ## Update
 
-There is no automatic update. Run the new installer on Windows, or the install line of
+There is no automatic update. RustyCrew tells you when a newer release is out, once, and
+**Settings > About** shows it with a button to look now. It asks GitHub when it starts, then once a day, which
+**Look for new versions** on the same page turns off. To update, run the new installer on Windows, or the install line of
 [Install and first start](getting-started.md) on Linux and macOS. From source, in its folder:
 
 ```sh
@@ -34,8 +36,9 @@ A newer version may change the database at its first start. An older program ref
 afterwards: "the database was written by a newer RustyCrew". Make a backup before you update if
 you may want to go back.
 
-After a restart, a turn that was running is marked as interrupted and its queue is paused.
-Nothing starts again until you say so.
+After a restart, a turn that was running is marked as interrupted. RustyCrew then goes on with
+those threads by itself, one after the other, unless you turned off **Resume after a restart** in
+**Settings > Threads**. [After a restart](threads.md#after-a-restart) says which ones wait for you.
 
 ## Back up
 
@@ -45,6 +48,9 @@ Stop the server, then copy the [data folder](settings-and-data.md):
 rustycrew status        # shows the folder
 cp -a ~/.local/share/rustycrew ~/rustycrew-backup
 ```
+
+The copy also holds the [secrets](threads.md#secrets) you gave to agents in the last 24 hours. Delete
+`secrets/` in it if it goes to another place.
 
 Copy it while the server is stopped: a copy of a database in use can be broken. To restore, stop
 the server and put the folder back.

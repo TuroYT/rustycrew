@@ -1,4 +1,4 @@
-//! Slow chores: settling old threads and removing uploads nobody sent.
+//! Slow chores: settling old threads, removing uploads nobody sent and secrets that are old.
 
 use super::{Reply, organize::is_forgotten};
 use crate::{
@@ -6,7 +6,11 @@ use crate::{
     util::{internal, now},
 };
 use rustycrew_proto::*;
-use std::{io::ErrorKind, sync::Arc, time::Duration};
+use std::{
+    io::ErrorKind,
+    sync::Arc,
+    time::{Duration, UNIX_EPOCH},
+};
 use tokio::time::MissedTickBehavior;
 
 const EVERY: Duration = Duration::from_secs(10 * 60);
@@ -33,6 +37,8 @@ pub(super) fn start(app: &Shared) {
 pub(super) async fn sweep(app: &Shared, now: Millis) {
     let _ = settle(app, now).await;
     let _ = prune_uploads(app, now).await;
+    let now = UNIX_EPOCH + Duration::from_millis(now.try_into().unwrap_or_default());
+    crate::secrets::prune(&app.config, now).await;
 }
 
 async fn settle(app: &Shared, now: Millis) -> Reply<()> {

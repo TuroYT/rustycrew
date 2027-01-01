@@ -13,7 +13,11 @@ use std::{
 };
 
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
-use rustycrew_platform::{accept_ctrl_c, program::search_path, shell::Shell};
+use rustycrew_platform::{
+    accept_ctrl_c,
+    program::{Program, search_path},
+    shell::Shell,
+};
 use tokio::sync::broadcast;
 
 use crate::{
@@ -110,16 +114,22 @@ pub(crate) struct Inner {
 
 impl Inner {
     pub(crate) fn start(spec: TermSpec) -> Result<Self, TermError> {
+        let shell = Shell::choose(&spec.shell);
+        let args = shell.interactive_args().iter().map(Into::into).collect();
+        let path = shell.program;
+        Self::run(spec, Program { path, args })
+    }
+
+    pub(crate) fn run(spec: TermSpec, program: Program) -> Result<Self, TermError> {
         if !spec.cwd.is_dir() {
             return Err(TermError::Spawn(format!(
                 "the folder {} does not exist",
                 spec.cwd.display()
             )));
         }
-        let shell = Shell::choose(&spec.shell);
         let failed = |reason: &dyn std::fmt::Display| {
-            let (shell, folder) = (shell.program.display(), spec.cwd.display());
-            TermError::Spawn(format!("{shell} in {folder}: {reason}"))
+            let (program, folder) = (program.path.display(), spec.cwd.display());
+            TermError::Spawn(format!("{program} in {folder}: {reason}"))
         };
         accept_ctrl_c();
         let pair = native_pty_system()
@@ -127,7 +137,7 @@ impl Inner {
             .map_err(|err| TermError::Spawn(format!("no pseudo-terminal available: {err:#}")))?;
         let child = pair
             .slave
-            .spawn_command(command(&shell, &spec))
+            .spawn_command(command(&program, &spec))
             .map_err(|err| failed(&format!("{err:#}")))?;
         drop(pair.slave);
         let leader = Arc::new(Leader::new(child).map_err(|err| failed(&err))?);
@@ -317,9 +327,9 @@ fn pty_size(cols: u16, rows: u16) -> PtySize {
     }
 }
 
-fn command(shell: &Shell, spec: &TermSpec) -> CommandBuilder {
-    let mut command = CommandBuilder::new(&shell.program);
-    command.args(shell.interactive_args());
+fn command(program: &Program, spec: &TermSpec) -> CommandBuilder {
+    let mut command = CommandBuilder::new(&program.path);
+    command.args(&program.args);
     command.cwd(&spec.cwd);
     if cfg!(windows) {
         command.env("PATH", search_path());
@@ -330,7 +340,7 @@ fn command(shell: &Shell, spec: &TermSpec) -> CommandBuilder {
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
     // fish waits for a terminal query reply that a browser terminal may never send.
-    let is_fish = shell.program.file_name() == Some(OsStr::new("fish"));
+    let is_fish = program.path.file_name() == Some(OsStr::new("fish"));
     if is_fish && !spec.env.contains_key("fish_features") {
         command.env("fish_features", "no-query-term");
     }

@@ -5,6 +5,7 @@ use super::FileIcon;
 use super::drag::{Move, Slot};
 use super::state::{Surface, Tab, ThreadPanel};
 use crate::app::{App, use_app};
+use crate::composer::input::Ask;
 use crate::ui::float::on_resize;
 use crate::ui::{
     Glyph, Icon, IconButton, Kbd, Kind, MenuButton, MenuEntry, PrMark, Size, button_classes, copy,
@@ -24,16 +25,18 @@ enum Offer {
     Files,
     Diff,
     Crew,
+    Side,
     PullRequest,
 }
 
 impl Offer {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Terminal,
         Self::Browser,
         Self::Files,
         Self::Diff,
         Self::Crew,
+        Self::Side,
         Self::PullRequest,
     ];
 
@@ -42,8 +45,9 @@ impl Offer {
             Self::Terminal => "Terminal", // not translated
             Self::Browser => common::BROWSER.get(),
             Self::Files => common::FILES.get(),
-            Self::Diff => "Diff",                // not translated
-            Self::Crew => "Crew",                // not translated
+            Self::Diff => "Diff", // not translated
+            Self::Crew => "Crew", // not translated
+            Self::Side => t!("Side conversation", "Conversation à côté"),
             Self::PullRequest => "Pull request", // not translated
         }
     }
@@ -54,6 +58,7 @@ impl Offer {
             Self::Files => 'F',
             Self::Diff => 'D',
             Self::Crew => 'C',
+            Self::Side => 'S',
             Self::PullRequest => 'P',
         }
     }
@@ -64,6 +69,7 @@ impl Offer {
             Self::Files => Icon::Files,
             Self::Diff => Icon::FileDiff,
             Self::Crew => Icon::Bot,
+            Self::Side => Icon::MessageCircle,
             Self::PullRequest => Icon::GitPullRequestArrow,
         }
     }
@@ -82,10 +88,18 @@ impl Offer {
             .is_some_and(|p| p.is_git);
         match self {
             // They show more of the machine than a read-only device may see.
-            Self::Terminal | Self::Browser | Self::Files if !app.shell.full_access() => Some(t!(
-                "This device is read-only.",
-                "Cet appareil est en lecture seule."
-            )),
+            // A question makes the agent work.
+            Self::Terminal | Self::Browser | Self::Files | Self::Side
+                if !app.shell.full_access() =>
+            {
+                Some(t!(
+                    "This device is read-only.",
+                    "Cet appareil est en lecture seule."
+                ))
+            }
+            Self::Side if thread.archived_at.is_some() => {
+                Some(t!("This thread is archived.", "Ce fil est archivé."))
+            }
             Self::Diff if !is_git => Some(t!(
                 "Available for Git repositories.",
                 "Disponible pour les dépôts Git."
@@ -109,6 +123,7 @@ impl Offer {
             Self::Files => super::open(app, Surface::Files),
             Self::Diff => super::open(app, Surface::DIFF),
             Self::Crew => super::open(app, Surface::Crew),
+            Self::Side => super::side::start(app, &thread.id, Ask::default()),
             Self::PullRequest => {
                 if let Some(request) = thread.pull_request {
                     super::open(app, Surface::PullRequest(request.number));
@@ -139,6 +154,7 @@ pub fn title(app: App, surface: &Surface) -> String {
     let id = match surface {
         Surface::Terminal(id) => id,
         Surface::Browser(id) => return super::browser::title(app, id),
+        Surface::Side(id) => return super::side::name(app.shell.thread(id).as_ref()),
         _ => return surface.title(),
     };
     let terminals = super::terminal::in_tab(app, id);
@@ -177,9 +193,18 @@ fn close(app: App, ids: Vec<String>) {
             _ => None,
         })
         .collect();
+    let sides: Vec<ThreadId> = tabs(app)
+        .into_iter()
+        .filter(|tab| ids.contains(&tab.id()))
+        .filter_map(|tab| match tab.surface {
+            Surface::Side(id) => Some(id),
+            _ => None,
+        })
+        .collect();
     super::terminal::close(app, terminals, move || {
         super::browser::close(app, &pages);
         app.panels.update(&thread, |panel| panel.close(&ids));
+        super::side::drop_unused(app, &thread, sides.clone());
     });
 }
 
@@ -745,6 +770,9 @@ pub fn PanelBody(thread_id: ThreadId) -> impl IntoView {
             Some(Surface::Terminal(id)) => view! { <TerminalSurface id/> }.into_any(),
             Some(Surface::Browser(id)) => view! { <super::browser::BrowserPanel id/> }.into_any(),
             Some(Surface::Crew) => view! { <crate::crew::CrewPanel thread_id/> }.into_any(),
+            Some(Surface::Side(id)) => {
+                view! { <super::side::SidePanel main=thread_id id/> }.into_any()
+            }
             Some(Surface::PullRequest(number)) => {
                 view! { <super::git::PullRequestPanel thread_id number/> }.into_any()
             }

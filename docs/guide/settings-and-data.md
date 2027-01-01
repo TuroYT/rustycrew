@@ -10,7 +10,7 @@ order: 24
 `Ctrl+,` opens the settings. The search field at the top finds one by its name.
 
 Some belong to the device you use, and stay in its browser: **General**, **Appearance**, **Chat**
-and **Diffs & pull requests**, except the shell and the RustyCrew tools. The others are kept by
+and **Diffs & pull requests**, except the shell, the RustyCrew tools and **Keep the computer awake**. The others are kept by
 the server and are the same on every device.
 
 A project can have its own values for the agent, the permissions and the workspace of new threads,
@@ -40,6 +40,7 @@ This list is made from the program.
 | Language | System follows the language of your browser or of your system. The page starts again when it changes. |
 | Show usage consumed | Fill usage limit bars from 0% to 100% used instead of draining the remaining allowance. |
 | Time format | System default follows your browser or OS clock preference. |
+| Keep the computer awake | The machine that runs RustyCrew does not fall asleep by itself while an agent works. Its screen may still turn off. |
 | Give agents the RustyCrew tools | Lets an agent list threads, hand work to another thread and schedule prompts. |
 | OpenRouter key | Kept on the machine in a file that only you can read. It is never shown again. |
 | Models on offer | Reads the list from OpenRouter, with your key. |
@@ -59,6 +60,9 @@ This list is made from the program.
 | Machines |  |
 | App lock | Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. Notifications then leave out the command that an agent wants to run. |
 | Version of the app | The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree. |
+| Notifications on iPhone and iPad | This app shows news of your threads only while it is open. Apple passes notifications on to a closed app only if its maker has a paid developer account, which RustyCrew does not have. |
+| App lock | Ask for Face ID, Touch ID or the passcode of this device when RustyCrew opens, and after a minute away from it. |
+| Version of the app | On iPhone and iPad it does not update itself: build a newer one and install it over this one. |
 
 ### Appearance
 
@@ -104,12 +108,20 @@ This list is made from the program.
 | Collapse files by default | Open the changes with every file folded. |
 | Open changes panels proactively | Open the changes or the pull request when a turn made some. |
 
+### MCP & skills
+
+| Setting | What it does |
+|---|---|
+| MCP servers | Programs and sites that give agents more tools. RustyCrew passes them to each agent when it starts, from the next message on, and leaves the agents’ own files alone. |
+| Provider and project | Shows the MCP servers and skills that this provider has there. One that you turn off is left out of the threads of RustyCrew, and stays on in your terminal. |
+
 ### Threads
 
 | Setting | What it does |
 |---|---|
 | Settle idle threads after | A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off. |
 | Settle when the pull request ends | Settle a thread when its pull request is merged or closed. |
+| Snooze options | The choices of every snooze menu, listed soonest first. A weekday means the next one after today. |
 | Resume when the usage limit resets | A thread stopped by the usage limit goes on by itself once the limit is over. It never uses a reset or extra credit. |
 | Resume after a restart | Threads that were still working when RustyCrew closed go on by themselves once it starts again, one after the other. Threads you stopped stay stopped. |
 | Agent, model and permissions | Used when you start a thread. You can change them for each thread. |
@@ -121,6 +133,10 @@ This list is made from the program.
 |---|---|
 | Commit and pull request instructions | Added to what the agent is told when it writes a commit message or a pull request. |
 | Who writes them | An agent names new threads and drafts commit messages and pull requests. Without one, Claude Code names its threads with Haiku, other threads keep their first words, and messages come from the file names. |
+| Wake agents for their pull request | The agent of a thread gets a message when its pull request needs work. Each such turn uses your agent's limits. A thread can choose otherwise in its Pull request tab, and threads started by an agent are left out. |
+| Wake on failed checks | Applies to the threads that are woken for their pull request. Pull requests of outsiders are left out. |
+| Wake on reviews and comments | From owners, members and collaborators of the repository, and from the bots you name below. What the GitHub account of the server writes does not count. |
+| Bots that may wake an agent | Names of their GitHub accounts, with commas between them. Their reviews are then read by your agents, except on pull requests where an outsider or another bot wrote. Empty ignores all bots. |
 
 ### Worktrees
 
@@ -135,6 +151,12 @@ This list is made from the program.
 |---|---|
 | Connect server | Lists this machine on a Connect server, where you sign in from any device. |
 | Browsers through Connect | A browser runs the pages that your Connect server sends it, so whoever controls that server could change them. The app does not depend on it. |
+
+### About
+
+| Setting | What it does |
+|---|---|
+| Look for new versions | The server asks GitHub when it starts, then once a day, whether a newer RustyCrew is out. Nothing is sent about you and nothing is installed. |
 
 <!-- end of settings -->
 
@@ -153,6 +175,7 @@ folder is in use.
 |---|---|
 | `rustycrew.sqlite` | Projects, conversations, settings, paired devices, usage |
 | `attachments/` | Files that were sent with messages |
+| `secrets/` | Secrets you gave to agents, each in a file readable by your user only. A file is deleted after 24 hours, or with its thread. |
 | `worktrees/<project>/<branch>/` | The worktrees of threads, unless you chose another place |
 | `scratch/<name>/` | The folders of threads without a project |
 | `logs/` | One file a day, 7 of them |

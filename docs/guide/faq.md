@@ -15,7 +15,7 @@ along. RustyCrew uses the web view of the system, WebKitGTK, a package of 145 MB
 share.
 
 T3 Code does more: it has access through its own cloud without a server to set up, and an
-app for iOS. If you need one of these, take T3 Code. [The whole list](differences-from-t3-code.md)
+app for iOS in the App Store, where ours has to be built by yourself. If you need one of these, take T3 Code. [The whole list](differences-from-t3-code.md)
 
 ## Is it made by the people of T3 Code?
 

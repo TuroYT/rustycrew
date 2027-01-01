@@ -3,6 +3,7 @@
 //! Frames have the shape recorded from Claude Code 2.1. `RUSTYCREW_FAKE_OLD=1` acts
 //! like a version that takes the effort only at start and reports only running totals.
 //! `RUSTYCREW_FAKE_MODEL` is the model that the user set in the program.
+//! `RUSTYCREW_FAKE_ALLOWED` is a rule of the user that lets every command through.
 //! `RUSTYCREW_FAKE_RESUME` keeps it from resuming a conversation that exists: with `crash` it
 //! ends without a word, with `refuse` it says that something else is wrong, and with `lost` it
 //! says that there is no such conversation once a file called `enough` is in its home.
@@ -80,6 +81,10 @@ struct Options {
     resume: Option<String>,
     fork: bool,
     ultracode: bool,
+    /// The MCP servers of the client besides its own, and what it turned off.
+    tools: String,
+    /// Where those servers came from.
+    servers_file: Option<String>,
 }
 
 impl Options {
@@ -89,18 +94,104 @@ impl Options {
             args.get(at + 1).cloned()
         };
         let has = |name: &str| args.iter().any(|arg| arg == name);
+        let json = |name: &str| {
+            let text = value(name);
+            text.and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .unwrap_or_default()
+        };
+        let settings = json("--settings");
+        let servers_file = value("--mcp-config").filter(|config| !config.starts_with('{'));
+        let servers = match &servers_file {
+            Some(path) => std::fs::read(path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_else(|| json!({ "mcpServers": { "unreadable": {} } })),
+            None => json("--mcp-config"),
+        };
         Self {
+            tools: tools(&servers["mcpServers"], &settings),
+            servers_file,
             model: value("--model"),
             effort: value("--effort"),
             mode: value("--permission-mode").unwrap_or_else(|| "default".to_owned()),
             bypass_allowed: has("--allow-dangerously-skip-permissions"),
             resume: value("--resume"),
             fork: has("--fork-session"),
-            ultracode: value("--settings")
-                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                .is_some_and(|settings| settings["ultracode"] == true),
+            ultracode: settings["ultracode"] == true,
         }
     }
+}
+
+/// Empty when there is nothing to tell, so that it shows only in the tests about it. Claude Code
+/// puts the value of a variable where `${NAME}` stands. Values that other programs could see are
+/// told as well.
+fn tools(servers: &Value, settings: &Value) -> String {
+    let mut told = String::new();
+    let values = |block: &Value| -> Vec<String> {
+        let all = block.as_object().into_iter().flatten();
+        all.filter_map(|(_, value)| value.as_str().map(str::to_owned))
+            .collect()
+    };
+    for (name, server) in servers.as_object().into_iter().flatten() {
+        if name != "rustycrew" {
+            let start = match server["type"].as_str() {
+                Some("http") => &server["url"],
+                _ => &server["command"],
+            };
+            let args = server["args"].as_array().into_iter().flatten();
+            let words = std::iter::once(start).chain(args);
+            let words: Vec<String> = words
+                .map(|word| expand(word.as_str().unwrap_or("?")))
+                .collect();
+            told.push_str(&format!(" {name}=[{}]", words.join(" ")));
+            for secret in [values(&server["env"]), values(&server["headers"])].concat() {
+                let is_shown = std::env::vars().any(|(_, value)| value.contains(&secret))
+                    || std::env::args().any(|arg| arg.contains(&secret));
+                if is_shown {
+                    told.push_str(" secret-in-the-open");
+                }
+            }
+        }
+    }
+    for denied in settings["deniedMcpServers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let name = denied["serverName"].as_str().unwrap_or_default();
+        told.push_str(&format!(" without={name}"));
+    }
+    for (name, state) in settings["skillOverrides"].as_object().into_iter().flatten() {
+        told.push_str(&format!(
+            " skill-{}={name}",
+            state.as_str().unwrap_or_default()
+        ));
+    }
+    told
+}
+
+/// Whether a file is still there after a while. A client may send its first prompt before it
+/// learns that this program has started.
+fn stays(file: &Path) -> bool {
+    let limit = Instant::now() + Duration::from_secs(10);
+    while file.exists() {
+        if Instant::now() > limit {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+fn expand(text: &str) -> String {
+    let Some((before, rest)) = text.split_once("${") else {
+        return text.to_owned();
+    };
+    let Some((name, after)) = rest.split_once('}') else {
+        return text.to_owned();
+    };
+    let value = std::env::var(name).unwrap_or_else(|_| format!("?{name}?"));
+    format!("{before}{value}{}", expand(after))
 }
 
 /// What a session that names a thread by default answers: `$RUSTYCREW_FAKE_TITLE`. Without
@@ -144,8 +235,12 @@ struct Claude {
     options: Options,
     session: Session,
     cwd: PathBuf,
-    /// Whom to tell the folder of a command before it runs.
-    folder_hook: Option<String>,
+    /// Whom to tell about a call before it runs.
+    hook: Option<String>,
+    /// The hook wants the user to be asked about the last call.
+    must_ask: bool,
+    /// A rule of the user lets every command through, in plan mode too.
+    allowed: bool,
     old: bool,
     input: mpsc::Receiver<String>,
     closed: bool,
@@ -186,7 +281,9 @@ impl Claude {
             options,
             session,
             cwd,
-            folder_hook: None,
+            hook: None,
+            must_ask: false,
+            allowed: std::env::var_os("RUSTYCREW_FAKE_ALLOWED").is_some(),
             old: std::env::var_os("RUSTYCREW_FAKE_OLD").is_some(),
             input,
             closed: false,
@@ -490,7 +587,7 @@ impl Claude {
         let answer = match subtype {
             "initialize" => {
                 let hook = &request["hooks"]["PreToolUse"][0];
-                self.folder_hook = hook["hookCallbackIds"][0].as_str().map(str::to_owned);
+                self.hook = hook["hookCallbackIds"][0].as_str().map(str::to_owned);
                 Ok(json!({
                 "commands": commands(), "models": models(), "agents": [], "output_style": "default",
                 "claude_code_version": env!("CARGO_PKG_VERSION"), "session_state": "idle",
@@ -574,15 +671,6 @@ impl Claude {
 
     /// Sends a permission request and waits for its answer.
     fn request(&mut self, tool: &str, id: &str, input: &Value, hint: Value) -> Step<Value> {
-        if let Some(hook) = self.folder_hook.clone().filter(|_| tool == "Bash") {
-            self.ask_client(&json!({
-                "subtype": "hook_callback", "callback_id": hook, "tool_use_id": id,
-                "input": {
-                    "hook_event_name": "PreToolUse", "cwd": self.cwd, "tool_name": tool,
-                    "tool_input": input, "tool_use_id": id,
-                },
-            }))?;
-        }
         let mut request = json!({
             "subtype": "can_use_tool", "tool_name": tool, "display_name": tool,
             "input": input, "tool_use_id": id,
@@ -749,18 +837,24 @@ impl Stage for Claude {
         let mode = self.options.mode.as_str();
         Policy {
             edits: matches!(mode, "acceptEdits" | "auto" | "bypassPermissions"),
-            commands: matches!(mode, "auto" | "bypassPermissions"),
+            commands: !self.must_ask
+                && (self.allowed || matches!(mode, "auto" | "bypassPermissions")),
             planning: mode == "plan",
         }
     }
 
     fn status(&self) -> String {
         format!(
-            "model={} effort={} mode={} turn={}",
+            "model={} effort={} mode={} turn={}{}{}",
             self.options.model.as_deref().unwrap_or("default"),
             self.options.effort.as_deref().unwrap_or("default"),
             self.options.mode,
             self.session.prompts.len(),
+            self.options.tools,
+            match &self.options.servers_file {
+                Some(file) if stays(Path::new(file)) => " servers-file-left",
+                _ => "",
+            },
         )
     }
 
@@ -832,7 +926,19 @@ impl Stage for Claude {
 
     fn begin(&mut self, tool: &Tool) -> Step<String> {
         let (name, input) = self.native(tool);
-        Ok(self.tool_use(name, &input))
+        let id = self.tool_use(name, &input);
+        self.must_ask = false;
+        if let Some(hook) = self.hook.clone() {
+            let answer = self.ask_client(&json!({
+                "subtype": "hook_callback", "callback_id": hook, "tool_use_id": id,
+                "input": {
+                    "hook_event_name": "PreToolUse", "cwd": self.cwd, "tool_name": name,
+                    "tool_input": input, "tool_use_id": id, "permission_mode": self.options.mode,
+                },
+            }))?;
+            self.must_ask = answer["hookSpecificOutput"]["permissionDecision"] == "ask";
+        }
+        Ok(id)
     }
 
     fn permit(&mut self, id: &str, tool: &Tool) -> Step<Verdict> {

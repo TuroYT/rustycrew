@@ -58,7 +58,7 @@ flowchart TD
 | `fake-agent` | A scripted agent that speaks the three protocols, for tests. |
 | `connect` | The `rustycrew-connect` server, to reach machines from anywhere: [CONNECT.md](CONNECT.md). `connect/api` has the types it shares with the page. |
 | `peer` | The encrypted channel between a machine and its clients, through Connect. |
-| `mobile` | The core of the Android app: [ANDROID.md](ANDROID.md). |
+| `mobile` | The core of the two apps: [ANDROID.md](ANDROID.md), [IOS.md](IOS.md). |
 
 `store`, `agents`, `git`, `term` and `browser` never depend on each other or on `server`.
 
@@ -74,6 +74,8 @@ flowchart TD
 7. Text is truncated on `char` boundaries.
 8. Secrets (pairing codes, tokens) are stored hashed and never logged. The key made from a code
    is stored as it is until the code ends, because an encrypted pairing needs it.
+   What a user hands to an agent is a `SecretText` on the way and then a private file for a day
+   (`secrets.rs`): no row, event or log line has it.
 
 ## The path of a message
 
@@ -226,12 +228,18 @@ A turn:
 
 Stop pauses the queue. If the agent does not confirm within 10 seconds, its process is killed.
 After a restart of the server, running turns become `Interrupted`, their requests are dropped and
-queues are paused.
+queues are paused. Unless `resume_after_restart` is off, `engine/resume.rs` then plans when those
+threads go on by themselves.
 
 Revert is refused while a turn runs. Files are restored only if asked. Not every agent can rewind
 its conversation, so the next prompt starts a new session with a bounded transcript of the turns
 that remain. Switching agent, and forking where the agent cannot, use the same transcript. A
 message marked `fresh` (`/clear`) also starts a new session, with nothing of what came before.
+
+A side conversation (`ThreadSide`, `engine/side.rs`) is a thread whose origin is `Side`. It starts in
+a copy of the session of its thread when the agent can fork and is idle, else with a transcript, also
+while a turn runs there. Nothing is written in the main thread. It shares the workspace without
+owning it, so it takes no checkpoints, and it is archived, moved and deleted with its thread.
 
 ### Git
 
@@ -243,6 +251,21 @@ index, HEAD and branches are never touched.
 Push, pull, clone and pull request creation report to every client with `GitProgress` frames: a
 step, the last line of git without credentials, then one end frame. `GitCancel` ends the program and
 what it started. There is one operation at a time for each thread and for each clone address.
+
+`PrMerge`, `PrCommentAdd`, `PrReviewAdd` and `PrCheckout` each stand for a click. A merge and a review
+name the commit that was on screen, and are refused once there is a newer one. `PrThread` makes a
+worktree on the branch of a pull request without the setup commands of the project.
+
+`api/wake.rs` asks `gh` about the open pull requests of watched threads and sends their agent one message
+for what is new. What was told is stored by address of the pull request, after the message was accepted
+under a key made from the news: neither a restart nor a second thread repeats it. At most 5 in a row
+go out without a message of the person. Texts from GitHub only stand inside a JSON block that is announced
+as untrusted. Checks and bots are not heard on the pull request of a stranger, nor a bot that the person
+did not name. No bot is heard either once anybody unknown wrote on the pull request, or when a part of it
+is missing from the answer: a bot can repeat what it was told. `gh pr checkout` and the worktree made for
+it run with the git hooks off, since a branch can bring its own. Switching, fetching, pulling and other
+new worktrees run hooks only when `core.hooksPath` is not set and the common `hooks` folder is a real one
+with nothing but regular files (`git/src/hooks.rs`).
 
 Reads that must stay cheap on big repositories (`GitTotals`, `GitBranches`, `GitFileLines`,
 `FilesGrep`) are bounded in time, size and count, and say when they cut.
@@ -258,6 +281,12 @@ Reads that must stay cheap on big repositories (`GitTotals`, `GitBranches`, `Git
 - `GET /api/threads/{id}/media` serves a picture, video or sound of a thread's workspace to a device
   with full access, whole or one range of it. Only types told by the first bytes are served, never a
   page or an SVG, under `nosniff` and a sandbox policy.
+- `GET /api/threads/{id}/pdf` draws a page of a PDF of the workspace (`server/pdf`, with `hayro`)
+  as a PNG, or hands out the file as a download. The file is read and drawn by a short-lived child,
+  the same program (`pdf_worker`, first thing in `main`), with a ceiling of memory that it sets on
+  itself (on macOS the server watches it), killed after 30 seconds. At most two at once, 50 MB and
+  8 million pixels; a file that stopped its child is not tried again until it changes. Clients never
+  run what a PDF carries.
 - `GET /api/projects/{id}/icon` serves a favicon from fixed paths in the project, typed from its
   content, under `nosniff` and a sandbox policy, because an SVG can hold script.
 
@@ -349,6 +378,15 @@ Access to RustyCrew is access to the machine. The version for users is in the
   RustyCrew did not make, `trust::check_borrowed` asks again whether the project still names it. No tool of `mcp` adds a folder. Exempt are folders that the server made
   and worktrees that the repository of a project names itself. Every row of `projects` is trusted:
   add no other way to write one.
+- `AgentSetupRun` takes the id of an agent and an action. The command comes from a fixed table
+  (`server/api/agent_setup`) and runs as the program of a terminal, never typed into a shell. A sign-in
+  gets the folder of the account from the entry, not its other variables.
+- MCP servers of the settings (`server/tooling`, `agents/tooling`) are given for each session: to Claude Code
+  in a private file that is deleted once it has started, to the others through standard input. No value is on a
+  command line or in a variable, which every program of the agent would see. A server that is turned off is denied
+  to Claude Code by name, found or not. Codex refuses names it does not know, so the thread warns when a file of
+  Codex cannot be read. The agents' own files are read for the names of their servers and never written. `AgentToolsGet`
+  sends names and kinds only, and an error about such a file says the line, not the text.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploads are served with `nosniff`, a strict policy, and as `attachment` unless they are images.
 - Calls that show file text or search the machine (`FilesGrep`, `GitFileLines`, `SkillsList`,
@@ -379,9 +417,11 @@ started without a prompt (`agents/probe`), and any id the user types.
 
 ### Network
 
-RustyCrew calls no address on the internet by itself. The server opens connections to the Connect
-server that the user linked (`server/connect/dial`) and to nothing else. Agents, `git` and `gh` are
-programs of their own. The Android app asks GitHub for a new version when the user presses the button.
+By itself the server makes one request on the internet: `server/updates` asks GitHub for the latest
+release at start and once a day, while `check_updates` is on. It sends no version and no id. It also
+connects to the Connect server that the user linked (`server/connect/dial`). Agents, `git` and `gh` are
+programs of their own, and so are the installers that a person starts from the page of a provider.
+The Android app asks GitHub for a new version when the user presses the button.
 
 Rate limit resets (`server/resets`) reach the internet only when a device with full access asks.
 For Claude Code, and only with `claude_resets` on, the server reads the sign-in file and calls

@@ -27,6 +27,7 @@ use settings::Wanted;
 use std::time::{Duration, Instant as StdInstant};
 use tokio::time::{Instant, sleep_until};
 use workspace::Root;
+pub(crate) use workspace::Root as Folder;
 
 /// Time to close the conversation before the process is told to stop.
 const EXIT_GRACE: Duration = Duration::from_secs(5);
@@ -62,6 +63,7 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
         resume: spec.resume.clone(),
         fork: spec.fork,
         mcp: spec.mcp.clone(),
+        tools: spec.tools.clone(),
         wanted: Wanted::new(spec.model.clone(), spec.effort.clone(), spec.plan),
         mode: spec.mode,
     };

@@ -1,6 +1,6 @@
 //! A copy of a thread up to one of its turns.
 
-use super::{Reply, actor::Actor, conflict, not_found, recovery, session::ForkPoint};
+use super::{Reply, actor::Actor, conflict, invalid, not_found, recovery, session::ForkPoint};
 use crate::{
     Shared,
     util::{first_chars, internal, new_id, now},
@@ -14,6 +14,9 @@ impl Actor {
     /// same folder. The files stay as they are.
     pub(super) async fn fork(&mut self, turn: &TurnId) -> Reply<Thread> {
         self.refuse_if_deleting()?;
+        if self.thread.is_side() {
+            return invalid("A side conversation cannot be forked. Fork its main thread instead.");
+        }
         let store = &self.app.store;
         let turns = store.turns(&self.id).await.map_err(internal)?;
         let Some(last) = turns.iter().find(|known| known.id == *turn) else {
@@ -66,7 +69,7 @@ impl Actor {
 
     /// Lets the copy branch the native conversation, if it is used before this thread
     /// moves on.
-    async fn offer_native_fork(&self, fork: &ThreadId, turn: &TurnId) -> Reply<()> {
+    pub(super) async fn offer_native_fork(&self, fork: &ThreadId, turn: &TurnId) -> Reply<()> {
         let native = self.app.store.session(&self.id).await.map_err(internal)?;
         if let Some(native) = native {
             let point = ForkPoint {

@@ -191,6 +191,9 @@ async fn lines_between_hunks_come_from_the_file_and_stay_inside_the_folder() {
         full::<EditorsList>(),
         full::<EditorOpen>(),
         full::<GitCancel>(),
+        full::<AgentSetupGet>(),
+        full::<AgentToolsGet>(),
+        full::<AgentSetupRun>(),
     ] {
         assert!(full);
     }

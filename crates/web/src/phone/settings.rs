@@ -1,7 +1,7 @@
 //! The settings of the app itself: they live in the phone, and the shell applies them.
 
 use super::notices::{NoticeRows, Watching};
-use super::{Phone, ToShell};
+use super::{Phone, System, ToShell};
 use crate::settings::controls::{Binding, Block, Ctx, Row, SwitchRow};
 use crate::settings::index;
 use crate::settings::save::Status;
@@ -84,13 +84,42 @@ impl Binding<bool> for Kept {
 
 #[component]
 pub fn AppRows(phone: Phone) -> impl IntoView {
-    let state = move || phone.app.get().unwrap_or_default();
-    let lock = Kept {
+    match phone.system {
+        System::Android => view! { <AndroidRows phone/> }.into_any(),
+        System::Ios => view! { <IosRows phone/> }.into_any(),
+    }
+}
+
+fn lock(phone: Phone) -> Kept {
+    Kept {
         phone,
         initial: false,
         field: |app| &mut app.lock,
         message: |on| ToShell::Lock { on },
-    };
+    }
+}
+
+/// Without a paid account at Apple there is neither a push service nor a file to install: the
+/// rows say so, and have no button that could not work.
+#[component]
+fn IosRows(phone: Phone) -> impl IntoView {
+    let version = move || phone.app.get().unwrap_or_default().version;
+    view! {
+        <Block title={t!("This device", "Cet appareil")}>
+            <Row words=&index::IOS_NOTICES>
+                <span class="muted">{t!("Not available", "Indisponible")}</span>
+            </Row>
+            <SwitchRow entry=&index::IOS_LOCK binding=lock(phone)/>
+            <Row words=&index::IOS_VERSION>
+                <span class="tabular">{version}</span>
+            </Row>
+        </Block>
+    }
+}
+
+#[component]
+fn AndroidRows(phone: Phone) -> impl IntoView {
+    let state = move || phone.app.get().unwrap_or_default();
     let act = move |_| {
         let known = phone
             .app
@@ -105,7 +134,7 @@ pub fn AppRows(phone: Phone) -> impl IntoView {
     view! {
         <Block title={t!("This phone", "Ce téléphone")}>
             <NoticeRows phone/>
-            <SwitchRow entry=&index::APP_LOCK binding=lock/>
+            <SwitchRow entry=&index::APP_LOCK binding=lock(phone)/>
             <Row
                 words=&index::APP_VERSION
                 note=move || view! {
@@ -152,5 +181,15 @@ mod tests {
         assert_eq!(idle.step, Step::Idle);
         assert_eq!(read(r#"{"loading":40}"#).step, Step::Loading(40));
         assert_eq!(read(r#""installing""#).step, Step::Installing);
+    }
+
+    #[test]
+    fn the_shell_of_ios_says_less() {
+        // As `ToPage.app` in ios/Kit/Bridge.swift writes it. Its own test has the same words.
+        let json =
+            r#"{"lock":true,"note":"","step":"idle","type":"app","update":null,"version":"0.4.5"}"#;
+        let state: AppState = serde_json::from_str(json).unwrap();
+        assert!(state.lock && !state.watch.on);
+        assert_eq!(state.version, "0.4.5");
     }
 }

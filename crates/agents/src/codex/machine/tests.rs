@@ -297,6 +297,454 @@ fn a_command_is_shown_with_everything_that_changes_it() {
     assert_eq!(asked_command(&Value::Null), json!({ "command": "" }));
 }
 
+/// A machine in a real folder whose turn runs in this mode.
+fn running_in(folder: &Path, mode: PermissionMode, plan: bool) -> Machine {
+    let config = Config::new(Some("m".into()), None, None, mode).planning(plan);
+    let mut machine = Machine::new(folder, config, Start::default());
+    machine.thread = Some("t".to_owned());
+    machine.applied.plans = Some(false);
+    prompt(&mut machine, "one");
+    let (tag, ..) = call(&mut machine, "turn/start");
+    machine.answered(tag, Ok(json!({ "turn": { "id": "1" } })));
+    machine.take();
+    machine
+}
+
+/// What is answered at once when Codex asks about a patch with these changes.
+fn patched(machine: &mut Machine, thread: &str, changes: Value, grant: Value) -> Option<Value> {
+    let item =
+        json!({ "type": "fileChange", "id": "i", "changes": changes, "status": "inProgress" });
+    let params = json!({ "threadId": thread, "turnId": "1", "item": item });
+    notify(machine, "item/started", params);
+    asked_about_patch(machine, thread, grant)
+}
+
+fn asked_about_patch(machine: &mut Machine, thread: &str, grant: Value) -> Option<Value> {
+    machine.incoming(Incoming::Request {
+        id: json!(7),
+        method: "item/fileChange/requestApproval".to_owned(),
+        params: json!({ "threadId": thread, "turnId": "1", "itemId": "i", "reason": null,
+            "grantRoot": grant }),
+    });
+    let effects = machine.take();
+    let asked = effects
+        .events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::Request { .. }));
+    let answer = effects.out.into_iter().find_map(|out| match out {
+        Out::Reply { answer, .. } => Some(answer.unwrap()["decision"].clone()),
+        _ => None,
+    });
+    assert_eq!(asked, answer.is_none(), "asked or answered, never both");
+    machine.asks.clear();
+    answer
+}
+
+fn update(path: &str, moved: Value) -> Value {
+    json!({ "path": path, "kind": { "type": "update", "movePath": moved }, "diff": "" })
+}
+
+#[test]
+fn accepted_edits_stay_in_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut machine = running_in(dir.path(), PermissionMode::AcceptEdits, false);
+    let at = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let none = Value::Null;
+    let yes = Some(json!("accept"));
+    let inside = update(&at("src/a.rs"), Value::Null);
+    for fine in [
+        json!([inside]),
+        json!([update("a.rs", Value::Null)]),
+        json!([update(&at("a"), json!(at("b")))]),
+        json!([{ "path": at("new"), "kind": { "type": "add" }, "diff": "" }]),
+        json!([{ "path": at("old"), "kind": { "type": "delete" }, "diff": "" }]),
+    ] {
+        assert_eq!(
+            patched(&mut machine, "t", fine.clone(), none.clone()),
+            yes,
+            "{fine}"
+        );
+    }
+    for odd in [
+        json!([]),
+        Value::Null,
+        json!([update("/etc/hosts", Value::Null)]),
+        json!([update("../x", Value::Null)]),
+        json!([inside, update("/etc/hosts", Value::Null)]),
+        // Only the old name, or only the new one, is outside.
+        json!([update("/etc/hosts", json!(at("a")))]),
+        json!([update(&at("a"), json!("/etc/hosts"))]),
+        json!([update(&at(".git/hooks/pre-commit"), Value::Null)]),
+        json!([update(&at("sub/.GIT/config"), Value::Null)]),
+        json!([update(&at(".codex/config.toml"), Value::Null)]),
+        json!([update(&at("a"), json!(at(".agents/x")))]),
+        json!([{ "path": at("a"), "kind": { "type": "link" } }]),
+    ] {
+        assert_eq!(
+            patched(&mut machine, "t", odd.clone(), none.clone()),
+            None,
+            "{odd}"
+        );
+    }
+    let wider = json!(dir.path());
+    assert_eq!(patched(&mut machine, "t", json!([inside]), wider), None);
+    // A patch that nobody announced.
+    machine.patches.clear();
+    assert_eq!(asked_about_patch(&mut machine, "t", none.clone()), None);
+    // The list can change before the question.
+    patched(&mut machine, "t", json!([inside]), none.clone());
+    let changed = json!({ "threadId": "t", "turnId": "1", "itemId": "i",
+        "changes": [update("/etc/hosts", Value::Null)] });
+    notify(&mut machine, "item/fileChange/patchUpdated", changed);
+    assert_eq!(asked_about_patch(&mut machine, "t", none), None);
+}
+
+#[test]
+fn only_this_mode_accepts_edits_and_never_in_a_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let change = json!([update("a", Value::Null)]);
+    for (mode, plan, accepted) in [
+        (PermissionMode::AcceptEdits, false, true),
+        (PermissionMode::AcceptEdits, true, false),
+        (PermissionMode::Supervised, false, false),
+        (PermissionMode::Auto, false, false),
+        (PermissionMode::FullAccess, true, false),
+    ] {
+        let mut machine = running_in(dir.path(), mode, plan);
+        let answer = patched(&mut machine, "t", change.clone(), Value::Null);
+        assert_eq!(answer.is_some(), accepted, "{mode:?} {plan}");
+    }
+    // The thread goes into plan mode, or leaves it, while the turn runs.
+    let configure = |plan| AgentCommand::Configure {
+        model: None,
+        effort: None,
+        tuning: Default::default(),
+        mode: PermissionMode::AcceptEdits,
+        plan,
+    };
+    for begun in [false, true] {
+        let mut machine = running_in(dir.path(), PermissionMode::AcceptEdits, begun);
+        machine.command(configure(!begun));
+        assert_eq!(
+            patched(&mut machine, "t", change.clone(), Value::Null),
+            None
+        );
+    }
+}
+
+#[test]
+fn what_was_allowed_for_the_conversation_stops_at_a_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut machine = running_in(dir.path(), PermissionMode::Supervised, false);
+    let change = |path: &str| json!([update(path, Value::Null)]);
+    let item = json!({ "type": "fileChange", "id": "i", "changes": change("a") });
+    notify(
+        &mut machine,
+        "item/started",
+        json!({ "threadId": "t", "turnId": "1", "item": item }),
+    );
+    machine.incoming(Incoming::Request {
+        id: json!(7),
+        method: "item/fileChange/requestApproval".to_owned(),
+        params: json!({ "threadId": "t", "turnId": "1", "itemId": "i" }),
+    });
+    machine.take();
+    machine.command(AgentCommand::Respond {
+        request_id: "7".to_owned(),
+        answer: RequestAnswer::Allow {
+            scope: AllowScope::Session,
+        },
+    });
+    let out = machine.take().out;
+    assert!(
+        matches!(&out[..], [Out::Reply { answer: Ok(answer), .. }] if answer["decision"] == "accept"),
+        "Codex must not remember it: {out:?}"
+    );
+    assert!(patched(&mut machine, "t", change("a"), Value::Null).is_some());
+    assert!(patched(&mut machine, "t", change("b"), Value::Null).is_none());
+    machine.config.plan = true;
+    assert!(patched(&mut machine, "t", change("a"), Value::Null).is_none());
+}
+
+#[test]
+fn the_patch_of_another_agent_can_change_before_the_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut machine = running_in(dir.path(), PermissionMode::AcceptEdits, false);
+    let started = json!({ "type": "subAgentActivity", "id": "s", "kind": "started",
+        "agentThreadId": "c", "agentPath": "helper" });
+    notify(
+        &mut machine,
+        "item/started",
+        json!({ "threadId": "t", "turnId": "1", "item": started }),
+    );
+    let inside = json!([update("a.rs", Value::Null)]);
+    let yes = Some(json!("accept"));
+    assert_eq!(patched(&mut machine, "c", inside.clone(), Value::Null), yes);
+    let change = |machine: &mut Machine, changes: &Value| {
+        let params = json!({ "threadId": "c", "turnId": "1", "itemId": "i", "changes": changes });
+        notify(machine, "item/fileChange/patchUpdated", params)
+    };
+    let events = change(&mut machine, &json!([update("/etc/hosts", Value::Null)]));
+    let is_shown = |event: &AgentEvent| {
+        matches!(event, AgentEvent::Item { parent: Some(_), body: ItemBody::Tool(call), .. }
+            if call.changes[0].path == "/etc/hosts")
+    };
+    assert!(events.iter().any(is_shown), "{events:?}");
+    machine.incoming(Incoming::Request {
+        id: json!(7),
+        method: "item/fileChange/requestApproval".to_owned(),
+        params: json!({ "threadId": "c", "turnId": "1", "itemId": "i" }),
+    });
+    let asked = machine.take().events;
+    let is_told = |event: &AgentEvent| {
+        matches!(event, AgentEvent::Request { body: RequestBody::Approval { changes, .. }, .. }
+            if changes[0].path == "/etc/hosts")
+    };
+    assert!(asked.iter().any(is_told), "{asked:?}");
+    machine.asks.clear();
+    change(&mut machine, &json!([]));
+    assert_eq!(asked_about_patch(&mut machine, "c", Value::Null), None);
+    change(&mut machine, &inside);
+    assert_eq!(asked_about_patch(&mut machine, "c", Value::Null), yes);
+}
+
+/// Asks, allows it for the conversation, asks again. Whether the first question offered that, and
+/// whether the second one was needed.
+fn allowed_then_asked(method: &str, params: &Value) -> (bool, bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut machine = running_in(dir.path(), PermissionMode::Supervised, false);
+    let ask = |machine: &mut Machine| {
+        machine.incoming(Incoming::Request {
+            id: json!(7),
+            method: method.to_owned(),
+            params: params.clone(),
+        });
+        let events = machine.take().events;
+        events.into_iter().find_map(|event| match event {
+            AgentEvent::Request {
+                body:
+                    RequestBody::Approval {
+                        can_allow_session, ..
+                    },
+                ..
+            } => Some(can_allow_session),
+            _ => None,
+        })
+    };
+    let offered = ask(&mut machine).expect("a first question");
+    machine.command(AgentCommand::Respond {
+        request_id: "7".to_owned(),
+        answer: RequestAnswer::Allow {
+            scope: AllowScope::Session,
+        },
+    });
+    let out = machine.take().out;
+    let is_once = |answer: &Value| match method {
+        "item/permissions/requestApproval" => answer["scope"] == "turn",
+        "mcpServer/elicitation/request" => {
+            answer["action"] == "accept" && answer["_meta"].is_null()
+        }
+        _ => answer["decision"] == "accept",
+    };
+    assert!(
+        matches!(&out[..], [Out::Reply { answer: Ok(answer), .. }] if is_once(answer)),
+        "Codex must not remember it: {out:?}"
+    );
+    (offered, ask(&mut machine).is_some())
+}
+
+#[test]
+fn a_tool_without_its_names_is_never_allowed_for_the_conversation() {
+    let ask = |server: Value, tool: Value| {
+        let params = json!({ "threadId": "t", "turnId": "1", "mode": "form", "serverName": server,
+            "message": "May it?", "requestedSchema": { "type": "object", "properties": {} },
+            "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_name": tool,
+                "persist": ["session"] } });
+        allowed_then_asked("mcpServer/elicitation/request", &params)
+    };
+    assert_eq!(ask(json!("s"), json!("t")), (true, false));
+    for odd in [Value::Null, json!(""), json!(" "), json!(1)] {
+        assert_eq!(ask(odd.clone(), json!("t")), (false, true), "{odd}");
+        assert_eq!(ask(json!("s"), odd.clone()), (false, true), "{odd}");
+        assert_eq!(ask(odd.clone(), odd.clone()), (false, true), "{odd}");
+    }
+}
+
+#[test]
+fn a_patch_whose_files_are_unknown_is_never_allowed_for_the_conversation() {
+    let params = json!({ "threadId": "t", "turnId": "1", "itemId": "unknown" });
+    let asked = allowed_then_asked("item/fileChange/requestApproval", &params);
+    assert_eq!(asked, (false, true));
+}
+
+#[test]
+fn rights_that_are_not_told_are_never_allowed_for_the_conversation() {
+    let ask = |cwd: Value, wanted: Value| {
+        let params = json!({ "threadId": "t", "turnId": "1", "itemId": "i", "cwd": cwd,
+            "permissions": wanted });
+        allowed_then_asked("item/permissions/requestApproval", &params)
+    };
+    let wanted = json!({ "network": { "enabled": true } });
+    assert_eq!(ask(json!("/w"), wanted.clone()), (true, false));
+    assert_eq!(ask(Value::Null, wanted), (false, true));
+    assert_eq!(ask(json!("/w"), Value::Null), (false, true));
+    assert_eq!(ask(json!("/w"), json!({})), (false, true));
+}
+
+#[test]
+fn codex_is_told_to_leave_its_plan_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut machine = running_in(dir.path(), PermissionMode::FullAccess, true);
+    let mut next = |plan: bool| {
+        completed(&mut machine, "completed");
+        machine.config.plan = plan;
+        prompt(&mut machine, "next");
+        let (tag, _, turn) = call(&mut machine, "turn/start");
+        machine.answered(tag, Ok(json!({ "turn": { "id": "1" } })));
+        turn
+    };
+    let left = next(false);
+    assert_eq!(left["collaborationMode"]["mode"], "default");
+    assert_eq!(left["collaborationMode"]["settings"]["model"], "m");
+    assert_eq!(left["sandboxPolicy"]["type"], "dangerFullAccess");
+    assert!(
+        next(false).get("collaborationMode").is_none(),
+        "once is enough"
+    );
+    let back = next(true);
+    assert_eq!(back["collaborationMode"]["mode"], "plan");
+    assert_eq!(back["sandboxPolicy"]["type"], "readOnly");
+    assert_eq!(back["approvalPolicy"], "on-request");
+    assert_eq!(back["approvalsReviewer"], "user");
+}
+
+#[test]
+fn a_conversation_left_in_plan_mode_is_taken_out_of_it() {
+    let (mut machine, (tag, ..)) = opening(PermissionMode::Supervised);
+    prompt(&mut machine, "go");
+    let answer =
+        json!({ "thread": { "id": "t" }, "model": "m", "collaborationMode": { "mode": "plan" } });
+    machine.answered(tag, Ok(answer));
+    let (_, _, turn) = call(&mut machine, "turn/start");
+    assert_eq!(turn["collaborationMode"]["mode"], "default");
+}
+
+#[test]
+fn a_plan_without_a_model_fails_instead_of_working() {
+    let (mut machine, (tag, ..)) = opening(PermissionMode::FullAccess);
+    machine.config.plan = true;
+    prompt(&mut machine, "go");
+    machine.answered(tag, Ok(json!({ "thread": { "id": "t" } })));
+    let effects = machine.take();
+    assert!(!effects.out.iter().any(|out| matches!(
+        out,
+        Out::Call {
+            method: "turn/start",
+            ..
+        }
+    )));
+    assert!(effects.events.iter().any(|event| matches!(
+        event,
+        AgentEvent::TurnEnded {
+            status: TurnStatus::Failed,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn a_goal_from_before_does_not_start_by_itself() {
+    let mut machine = running();
+    let goal = |created: i64, status: &str| json!({ "threadId": "t", "goal": { "status": status, "createdAt": created } });
+    notify(&mut machine, "thread/goal/updated", goal(1, "active"));
+    let (_, _, params) = call(&mut machine, "thread/goal/set");
+    assert_eq!(params, json!({ "threadId": "t", "status": "paused" }));
+    // Codex made this one in the turn that the user asked for.
+    let mut machine = running();
+    notify(
+        &mut machine,
+        "thread/goal/updated",
+        goal(i64::MAX, "active"),
+    );
+    assert!(calls(&mut machine).is_empty());
+    // Its state is told when it changes, not with every token.
+    let told = |events: Vec<AgentEvent>| events.len();
+    assert_eq!(
+        told(notify(
+            &mut machine,
+            "thread/goal/updated",
+            goal(1, "active")
+        )),
+        0
+    );
+    assert_eq!(
+        told(notify(
+            &mut machine,
+            "thread/goal/updated",
+            goal(1, "blocked")
+        )),
+        1
+    );
+    assert_eq!(
+        told(notify(
+            &mut machine,
+            "thread/goal/updated",
+            goal(1, "blocked")
+        )),
+        0
+    );
+}
+
+#[test]
+fn a_turn_that_the_goal_began_before_it_was_paused_is_stopped() {
+    let mut machine = running();
+    let goal = json!({ "status": "active", "createdAt": i64::MAX });
+    notify(
+        &mut machine,
+        "thread/goal/updated",
+        json!({ "threadId": "t", "goal": goal }),
+    );
+    machine.command(AgentCommand::Interrupt);
+    let (pause, ..) = call(&mut machine, "thread/goal/set");
+    // The turn was over when Codex read about the stop, and the next one runs.
+    completed(&mut machine, "completed");
+    let begun = |id: &str| json!({ "threadId": "t", "turn": { "id": id } });
+    notify(&mut machine, "turn/started", begun("2"));
+    let (_, _, stop) = call(&mut machine, "turn/interrupt");
+    assert_eq!(stop["turnId"], "2");
+    machine.answered(pause, Ok(json!({ "goal": { "status": "paused" } })));
+    machine.take();
+    let ended = json!({ "threadId": "t", "turn": { "id": "2", "status": "interrupted" } });
+    notify(&mut machine, "turn/completed", ended);
+    // Once it is paused, a turn that Codex begins has another reason.
+    machine.incoming(Incoming::Notification {
+        method: "turn/started".to_owned(),
+        params: begun("3"),
+    });
+    assert!(machine.take().out.is_empty());
+}
+
+#[test]
+fn a_goal_that_is_stopped_while_it_is_set_never_becomes_active() {
+    let mut machine = running();
+    completed(&mut machine, "completed");
+    machine.take();
+    prompt(&mut machine, "/goal Ship");
+    let (tag, ..) = call(&mut machine, "thread/goal/get");
+    machine.command(AgentCommand::Interrupt);
+    machine.take();
+    machine.answered(tag, Ok(json!({ "goal": null })));
+    let effects = machine.take();
+    assert!(effects.out.is_empty(), "{:?}", effects.out);
+    assert!(matches!(
+        &effects.events[..],
+        [AgentEvent::TurnEnded {
+            status: TurnStatus::Interrupted,
+            ..
+        }]
+    ));
+}
+
 /// The model that the first turn asks for, and the one after the choice is taken back.
 fn asked_models(chosen: Option<&str>, resume: Option<&str>, usual: Value) -> [Value; 2] {
     let config = |model: Option<&str>| {

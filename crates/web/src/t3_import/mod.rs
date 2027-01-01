@@ -287,7 +287,7 @@ fn Preview(importer: Importer) -> impl IntoView {
             </section>
             {(!plan.left_out.is_empty()).then(|| view! {
                 <section class="import-about">
-                    <h3>{t!("Not in RustyCrew", "Sans équivalent dans RustyCrew")}</h3>
+                    <h3>{t!("Not imported", "Pas importé")}</h3>
                     <p>{plan.left_out.join(", ")}</p>
                 </section>
             })}

@@ -18,6 +18,7 @@ mod fixtures;
 mod pages;
 pub(crate) mod rules;
 mod schedules;
+mod secrets;
 mod threads;
 mod tools;
 
@@ -26,7 +27,7 @@ mod tests;
 
 use crate::{Shared, browser::Browser, util::internal};
 use args::Args;
-use rustycrew_proto::{ProjectId, RpcError, Thread, ThreadId};
+use rustycrew_proto::{RpcError, Thread, ThreadId};
 use serde_json::{Value, json};
 
 const MODERN: &str = "2026-07-28";
@@ -43,7 +44,8 @@ const UNSUPPORTED_VERSION: i64 = -32022;
 const INSTRUCTIONS: &str = "These tools let you work with the other threads of RustyCrew. \
 Call crew_overview first. Use delegate_task to hand a self-contained task to another thread and get its answer back, \
 thread_read to see what a thread did, and thread_send to message one. You cannot answer a thread's questions or approvals: \
-when one waits for a person, tell the user. A thread never gets more rights than yours.";
+when one waits for a person, tell the user. A thread never gets more rights than yours. \
+When you need a password, a key or a token from the user, call request_secret: never ask for one in chat.";
 
 /// Told with the tools, whichever they are: nothing else says that the chat shows media.
 const MEDIA_INSTRUCTIONS: &str = "Your answers can show pictures, videos and sounds to the user. \
@@ -319,18 +321,19 @@ pub struct Offer {
 }
 
 impl Offer {
-    pub async fn of(app: &Shared, project: &ProjectId) -> Result<Self, RpcError> {
+    pub async fn of(app: &Shared, thread: &Thread) -> Result<Self, RpcError> {
         let settings = app.store.settings().await.map_err(internal)?;
         Ok(Self {
             crew: settings.agent_tools,
-            pages: Browser::is_for_agents(app, project).await?,
+            // A side conversation has no panel of its own where the user would see the page.
+            pages: !thread.is_side() && Browser::is_for_agents(app, &thread.project_id).await?,
         })
     }
 
     /// Nothing when it cannot be told: a call then says why.
     async fn to(app: &Shared, thread: &ThreadId) -> Self {
         match context(app, thread).await {
-            Ok(ctx) => Self::of(app, &ctx.me.project_id).await.unwrap_or_default(),
+            Ok(ctx) => Self::of(app, &ctx.me).await.unwrap_or_default(),
             Err(_) => Self::default(),
         }
     }
@@ -375,12 +378,17 @@ async fn run_tool(
         Err(error) => return Some(Err(error)),
     };
     if !is_crew {
+        if ctx.me.is_side() {
+            return Some(Err(ToolError::new(
+                "A side conversation has no browser. Ask the user to do this in the main thread.",
+            )));
+        }
         return pages::run(&ctx, name, args).await;
     }
     match app.store.settings().await {
         // An agent that already works keeps the list it was given.
         Ok(settings) if !settings.agent_tools => Some(Err(ToolError::new(
-            "The user turned off the tools that work with other threads.",
+            "The user turned off the RustyCrew tools.",
         ))),
         Ok(_) => tools::run(&ctx, name, args).await,
         Err(error) => Some(Err(internal(error).into())),

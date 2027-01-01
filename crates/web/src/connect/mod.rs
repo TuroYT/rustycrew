@@ -116,6 +116,15 @@ pub fn Root() -> impl IntoView {
     connect.load();
     crate::clock::document_visible(move || connect.load());
     follow_title(connect);
+    // Whoever signs in next must not find the titles of the last one.
+    Effect::new(move || {
+        if matches!(
+            connect.state.get(),
+            Load::Ready(State::SignIn | State::Setup)
+        ) {
+            crate::fleet::forget();
+        }
+    });
     // A page of the account is not built anew because the notice of a backup went away.
     let me = Memo::new(move |_| match connect.state.get() {
         Load::Ready(State::SignedIn(me)) => Some(me),

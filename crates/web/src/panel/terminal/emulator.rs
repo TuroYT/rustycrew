@@ -2,8 +2,8 @@
 
 use super::charset::Charset;
 use super::palette::{Palette, Rgb, Style, report, resolve};
+use super::paths::{Link, link_in};
 use super::selection::{Point, Selection, Unit, word};
-use crate::thread::markdown::links::{Piece, pieces};
 use std::num::NonZeroU16;
 use vt100::{Callbacks, CursorStyle, Parser, Screen};
 
@@ -241,8 +241,9 @@ impl Emulator {
         self.screen_line() - self.screen().scrollback() as u64 + u64::from(row)
     }
 
-    /// The web address written at a place of the view, also when it goes over several rows.
-    pub fn link_at(&mut self, row: u16, col: u16) -> Option<String> {
+    /// The link written at a place of the view, also when it goes over several rows. Files
+    /// are links when the `root` of the workspace is given.
+    pub fn link_at(&mut self, row: u16, col: u16, root: Option<&str>) -> Option<Link> {
         let line = self.line_at(row);
         let mut first = line;
         while line - first < LINK_ROWS && first > 0 && self.goes_on(first - 1) {
@@ -262,19 +263,7 @@ impl Emulator {
                 break;
             }
         }
-        let at = at?;
-        let mut from = 0;
-        for piece in pieces(&text, "") {
-            let (Piece::Text(shown) | Piece::Url(shown) | Piece::File(shown, _)) = piece;
-            let within = from..from + shown.len();
-            if let Piece::Url(url) = piece
-                && within.contains(&at)
-            {
-                return Some(url.to_owned());
-            }
-            from = within.end;
-        }
-        None
+        link_in(&text, at?, root)
     }
 
     /// Whether a line had no room and goes on in the next one.
@@ -539,32 +528,61 @@ mod tests {
 
     #[test]
     fn an_address_is_found_under_the_pointer() {
+        fn url(emulator: &mut Emulator, row: u16, col: u16) -> Option<String> {
+            match emulator.link_at(row, col, None)? {
+                Link::Url(url) => Some(url),
+                Link::File(_) => None,
+            }
+        }
         let mut one = printed(60, 3, "  Local: http://localhost:5173/ ready\r\nsrc/a.rs:1");
-        assert_eq!(one.link_at(0, 9).as_deref(), Some("http://localhost:5173/"));
         assert_eq!(
-            one.link_at(0, 30).as_deref(),
+            url(&mut one, 0, 9).as_deref(),
             Some("http://localhost:5173/")
         );
-        assert_eq!(one.link_at(0, 8), None);
-        assert_eq!(one.link_at(0, 31), None);
-        assert_eq!(one.link_at(0, 59), None);
-        assert_eq!(one.link_at(1, 2), None);
-        assert_eq!(one.link_at(2, 0), None);
+        assert_eq!(
+            url(&mut one, 0, 30).as_deref(),
+            Some("http://localhost:5173/")
+        );
+        assert_eq!(url(&mut one, 0, 8), None);
+        assert_eq!(url(&mut one, 0, 31), None);
+        assert_eq!(url(&mut one, 0, 59), None);
+        assert_eq!(url(&mut one, 1, 2), None);
+        assert_eq!(url(&mut one, 2, 0), None);
         // Broken over rows, pressed on any of them, with letters of more than one byte before.
         let mut long = printed(10, 6, "é日 http://localhost:5173/abc end");
         for (row, col) in [(0, 4), (1, 0), (1, 9), (2, 8)] {
-            let link = long.link_at(row, col);
+            let link = url(&mut long, row, col);
             assert_eq!(
                 link.as_deref(),
                 Some("http://localhost:5173/abc"),
                 "{row} {col}"
             );
         }
-        assert_eq!(long.link_at(0, 0), None);
-        assert_eq!(long.link_at(3, 0), None);
+        assert_eq!(url(&mut long, 0, 0), None);
+        assert_eq!(url(&mut long, 3, 0), None);
         // A line that ends at the border is not one with the next.
         let mut full = printed(10, 3, "http://a.b\r\nc.d");
-        assert_eq!(full.link_at(0, 0).as_deref(), Some("http://a.b"));
+        assert_eq!(url(&mut full, 0, 0).as_deref(), Some("http://a.b"));
+    }
+
+    #[test]
+    fn a_file_is_found_over_rows_and_up_to_the_last_column() {
+        let file = |line| {
+            Some(Link::File(crate::thread::markdown::links::FileRef {
+                path: "src/é.rs".into(),
+                line,
+            }))
+        };
+        // Ten columns: the path starts after two wide characters and wraps.
+        let mut terminal = printed(10, 4, "日本 src/é.rs:12:5,");
+        for (row, col) in [(0, 5), (0, 9), (1, 0), (1, 7)] {
+            let found = terminal.link_at(row, col, Some("/w"));
+            assert_eq!(found, file(Some(12)), "{row} {col}");
+        }
+        assert_eq!(terminal.link_at(0, 0, Some("/w")), None);
+        assert_eq!(terminal.link_at(1, 9, Some("/w")), None);
+        let mut exact = printed(10, 2, "  src/é.rs");
+        assert_eq!(exact.link_at(0, 9, Some("/w")), file(None));
     }
 
     #[test]

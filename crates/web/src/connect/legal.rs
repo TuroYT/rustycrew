@@ -155,8 +155,8 @@ fn Terms(legal: Legal) -> impl IntoView {
         <p>{t!("Keep your password to yourself. What is done on your machines with your account and your approved devices is your responsibility.", "Gardez votre mot de passe pour vous. Ce qui est fait sur vos machines avec votre compte et vos appareils approuvés est de votre responsabilité.")}</p>
         <h2>{t!("No warranty", "Pas de garantie")}</h2>
         <p>{t!("The service is provided as it is. It can be slow, interrupted or stopped, with no commitment to availability. Keep your important data on your machines, and backed up.", "Le service est fourni tel quel. Il peut être lent, interrompu ou arrêté, sans engagement de disponibilité. Gardez vos données importantes sur vos machines et sauvegardées.")}</p>
-        <h2>{t!("Deactivation", "Désactivation")}</h2>
-        <p>{t!("The person in charge can disable an account that does not respect these terms or that puts the service at risk. You can delete your account at any time.", "Le responsable peut désactiver un compte qui ne respecte pas ces conditions ou qui met le service en danger. Vous pouvez supprimer votre compte à tout moment.")}</p>
+        <h2>{t!("End of an account", "Fin d’un compte")}</h2>
+        <p>{t!("The person in charge can disable or delete an account that does not respect these terms or that puts the service at risk. You can delete your account at any time.", "Le responsable peut désactiver ou supprimer un compte qui ne respecte pas ces conditions ou qui met le service en danger. Vous pouvez supprimer votre compte à tout moment.")}</p>
         <h2>{t!("Contact", "Contact")}</h2>
         {written(&legal.contact)}
     }

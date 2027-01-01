@@ -1,7 +1,7 @@
 //! Settings: git.
 
 use super::config::{agent_options, model_options};
-use super::controls::{Block, Row, Server, TextRow, Words, locked};
+use super::controls::{Block, Row, Server, SwitchRow, TextRow, Words, locked};
 use super::index;
 use super::save::{Status, use_saver};
 use crate::app::use_app;
@@ -12,7 +12,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::SourceToolsGet;
-use rustycrew_proto::{AgentId, GhTool, SourceTools, WriterConfig};
+use rustycrew_proto::{AgentId, GhTool, MAX_BOTS, SourceTools, WriterConfig, is_login};
 
 const MAX_PREFIX_CHARS: usize = 40;
 
@@ -87,6 +87,35 @@ fn check_folder(text: &str) -> Result<String, String> {
     }
 }
 
+/// Names of bots, apart from each other by commas or spaces, as GitHub shows them or not.
+fn bots_in(text: &str) -> Vec<String> {
+    let mut bots: Vec<String> = Vec::new();
+    for name in text.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        let name = name.trim_start_matches('@').trim_end_matches("[bot]");
+        if !name.is_empty() && !bots.iter().any(|known| known.eq_ignore_ascii_case(name)) {
+            bots.push(name.to_owned());
+        }
+    }
+    bots
+}
+
+fn check_bots(text: &str) -> Result<String, String> {
+    let bots = bots_in(text);
+    if let Some(bad) = bots.iter().find(|bot| !is_login(bot)) {
+        return Err(tf!(
+            "{bad} is not the name of a GitHub account.",
+            "{bad} n’est pas le nom d’un compte GitHub."
+        ));
+    }
+    if bots.len() > MAX_BOTS {
+        return Err(tf!(
+            "Name {MAX_BOTS} bots at most.",
+            "Indiquez {MAX_BOTS} robots au plus."
+        ));
+    }
+    Ok(bots.join(", "))
+}
+
 /// The writer of titles and commit messages, and instructions for them.
 #[component]
 pub fn SourceControl() -> impl IntoView {
@@ -98,6 +127,24 @@ pub fn SourceControl() -> impl IntoView {
             <TextRow
                 words=&index::GIT_INSTRUCTIONS lines=5
                 binding=Server::new(|s| s.commit_instructions.clone(), |s, v| s.commit_instructions = v)
+            />
+        </Block>
+        <Block title={t!("Pull requests", "Pull requests")}>
+            <SwitchRow
+                entry=&index::WATCH_PULL_REQUESTS
+                binding=Server::new(|s| s.watch_pull_requests, |s, v| s.watch_pull_requests = v)
+            />
+            <SwitchRow
+                entry=&index::WAKE_ON_CHECKS
+                binding=Server::new(|s| s.wake_on_checks, |s, v| s.wake_on_checks = v)
+            />
+            <SwitchRow
+                entry=&index::WAKE_ON_REVIEWS
+                binding=Server::new(|s| s.wake_on_reviews, |s, v| s.wake_on_reviews = v)
+            />
+            <TextRow
+                words=&index::WAKE_BOTS placeholder="coderabbitai" mono=true check=check_bots
+                binding=Server::new(|s| s.wake_bots.join(", "), |s, v| s.wake_bots = bots_in(&v))
             />
         </Block>
     }
@@ -336,6 +383,19 @@ mod tests {
         let (hint, state) = gh(Some(false));
         assert_eq!(state, "Not authenticated");
         assert!(hint.contains("gh auth login"), "{hint}");
+    }
+
+    #[test]
+    fn names_of_bots_are_read_as_people_write_them() {
+        assert_eq!(check_bots("").unwrap(), "");
+        assert_eq!(
+            check_bots(" @coderabbitai[bot], copilot;\nCopilot ,").unwrap(),
+            "coderabbitai, copilot"
+        );
+        assert!(check_bots("ok, é").is_err());
+        let many = |n: usize| (0..n).map(|n| format!("b{n} ")).collect::<String>();
+        assert!(check_bots(&many(MAX_BOTS)).is_ok());
+        assert!(check_bots(&many(MAX_BOTS + 1)).is_err());
     }
 
     #[test]

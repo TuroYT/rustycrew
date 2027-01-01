@@ -274,12 +274,22 @@ fn Hero(id: ProjectId, project: Memo<Option<Project>>) -> impl IntoView {
             after,
         );
     });
+    let asked_in = id.clone();
     let command = Callback::new(move |command: AppCommand| {
         match tune(app, command, config.into(), on_config) {
             Some(AppCommand::Fork) => app.ui.toasts.info(t!(
                 "There is nothing to fork yet. Start the thread first.",
                 "Rien à bifurquer pour l’instant. Démarrez d’abord le fil."
             )),
+            Some(AppCommand::Side(ask)) => {
+                // What was asked is not lost, and can start the thread.
+                let draft = Draft::of_new_thread(&asked_in);
+                draft.restore(&ask.text, ask.attachments, ask.comments);
+                app.ui.toasts.info(t!(
+                    "There is no thread to ask about yet. Start one first.",
+                    "Il n’y a pas encore de fil sur lequel poser une question. Commencez-en un d’abord."
+                ));
+            }
             Some(AppCommand::New | AppCommand::Clear) => app.ui.toasts.info(t!(
                 "This already is a new thread.",
                 "C’est déjà un nouveau fil."

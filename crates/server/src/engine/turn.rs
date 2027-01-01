@@ -455,6 +455,8 @@ impl Actor {
             self.pause_queue();
         }
         let requests = std::mem::take(&mut self.requests);
+        // Whoever waits for one is told that nobody will answer.
+        self.secrets.clear();
         self.crew_waits(None);
         self.thread.status = match status {
             TurnStatus::Failed => ThreadStatus::Failed,
@@ -693,9 +695,12 @@ impl Actor {
             return false;
         };
         let asked = |questions: bool| {
-            self.requests
-                .values()
-                .any(|request| matches!(request.body, RequestBody::Questions { .. }) == questions)
+            self.requests.values().any(|request| {
+                matches!(
+                    request.body,
+                    RequestBody::Questions { .. } | RequestBody::Secret { .. }
+                ) == questions
+            })
         };
         let status = if asked(false) {
             ThreadStatus::NeedsApproval

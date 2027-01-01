@@ -55,8 +55,7 @@ instead. The composer then says so.
 
 ## What leaves the computer
 
-This is the one case where RustyCrew calls a service of the internet by itself. It does so only when
-a key is saved, and only when you press something:
+RustyCrew calls OpenRouter only when a key is saved, and only when you press something:
 
 - **The microphone**: the sound goes from your browser to your RustyCrew server, and from there to
   `openrouter.ai`, which hands it to the company that runs the model. Nothing is called before the
@@ -74,6 +73,7 @@ terms and by the privacy settings of your OpenRouter account.
 | A browser on another machine, over HTTPS, for instance through Connect or `tailscale serve` | yes |
 | A browser on another machine, over plain `http://` | no: browsers give no microphone to such a page |
 | The Android app | yes, after Android asks you once |
+| The iPhone and iPad app | meant to, after iOS asks you once; not tried yet |
 | The desktop window | see below |
 
 The desktop window allows the microphone for its own pages. It uses the web view of the system:

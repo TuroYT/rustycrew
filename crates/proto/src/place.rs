@@ -98,6 +98,7 @@ impl Thread {
             None => {}
         }
         self.auto_settle = patch.auto_settle.unwrap_or(self.auto_settle);
+        self.watch_pull_request = patch.watch_pull_request.unwrap_or(self.watch_pull_request);
     }
 
     /// Gives it the place [`arrange`] found.

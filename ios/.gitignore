@@ -1,0 +1,8 @@
+# Made by scripts/ios-prepare.sh and xcodegen.
+/Generated/
+/RustyCrew.xcodeproj/
+/Build/
+/Signing.local.xcconfig
+.build/
+Package.resolved
+xcuserdata/

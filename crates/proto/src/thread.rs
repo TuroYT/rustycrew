@@ -91,6 +91,8 @@ pub enum OriginKind {
     /// Started by another thread's agent through the MCP server.
     Delegate,
     Schedule,
+    /// A side conversation: questions about the other thread, asked next to it.
+    Side,
     /// From a newer peer. Cannot be sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -172,6 +174,10 @@ pub struct Thread {
     /// Queued messages wait for the user, e.g. after Stop or a restart.
     pub queue_paused: bool,
     pub pull_request: Option<PullRequest>,
+    /// Whether failed checks and reviews of the pull request start a turn. `None` follows
+    /// [`Settings::watch_pull_requests`].
+    #[serde(default)]
+    pub watch_pull_request: Option<bool>,
     pub context: Option<ContextUsage>,
 }
 
@@ -219,6 +225,7 @@ impl Thread {
             subagent_count: 0,
             queue_paused: false,
             pull_request: None,
+            watch_pull_request: None,
             context: None,
         }
     }
@@ -237,13 +244,25 @@ impl Thread {
         self.last_turn_outcome = Some(TurnOutcome::Interrupted);
     }
 
-    /// The thread whose agent started this one. Such threads are not listed by themselves.
+    /// The thread whose agent started this one, or that this one is beside. Such threads are
+    /// not listed by themselves.
     pub fn parent(&self) -> Option<&ThreadId> {
         let origin = self.origin.as_ref()?;
         origin
             .thread_id
             .as_ref()
-            .filter(|_| origin.kind == OriginKind::Delegate)
+            .filter(|_| matches!(origin.kind, OriginKind::Delegate | OriginKind::Side))
+    }
+
+    /// The thread that this side conversation is about. `None` for every other thread.
+    pub fn beside(&self) -> Option<&ThreadId> {
+        self.parent().filter(|_| self.is_side())
+    }
+
+    /// Whether this is a side conversation.
+    pub fn is_side(&self) -> bool {
+        let kind = self.origin.as_ref().map(|origin| origin.kind);
+        kind == Some(OriginKind::Side)
     }
 
     pub fn is_snoozed(&self) -> bool {
@@ -270,6 +289,29 @@ impl Thread {
     /// Back from a snooze, and the user has not looked yet.
     pub fn has_woken(&self) -> bool {
         !self.is_snoozed() && self.unseen(self.woke_at)
+    }
+
+    /// The thread whose agent started this one, at once or through a schedule it made.
+    pub fn creator(&self) -> Option<&ThreadId> {
+        let origin = self.origin.as_ref()?;
+        matches!(origin.kind, OriginKind::Delegate | OriginKind::Schedule)
+            .then_some(origin.thread_id.as_ref())?
+    }
+
+    /// What [`Self::watches_pull_request`] says when nothing was chosen for this thread. Work
+    /// that an agent gave away is for that agent to follow.
+    pub fn watches_by_default(&self, settings: &Settings) -> bool {
+        settings.watch_pull_requests && self.creator().is_none()
+    }
+
+    /// Whether failed checks and reviews of the pull request start a turn here. Never in a side
+    /// conversation: its thread is the one that works on it.
+    pub fn watches_pull_request(&self, settings: &Settings) -> bool {
+        !self.is_side()
+            && (settings.wake_on_checks || settings.wake_on_reviews)
+            && self
+                .watch_pull_request
+                .unwrap_or_else(|| self.watches_by_default(settings))
     }
 
     /// The agent works, or something it started still does.
@@ -446,6 +488,40 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_follows_the_settings_until_it_says_otherwise() {
+        let mut thread = thread("t", 1);
+        let mut settings = Settings::default();
+        assert!(!thread.watches_pull_request(&settings));
+        thread.watch_pull_request = Some(true);
+        assert!(thread.watches_pull_request(&settings));
+        settings.watch_pull_requests = true;
+        thread.watch_pull_request = Some(false);
+        assert!(!thread.watches_pull_request(&settings));
+        thread.watch_pull_request = None;
+        assert!(thread.watches_pull_request(&settings));
+        // Work of another agent is not followed unless it is chosen.
+        thread.origin = Some(ThreadOrigin {
+            kind: OriginKind::Delegate,
+            thread_id: Some("lead".into()),
+        });
+        assert!(!thread.watches_pull_request(&settings));
+        thread.watch_pull_request = Some(true);
+        assert!(thread.watches_pull_request(&settings));
+        // A side conversation is not for work, whatever was chosen.
+        let origin = thread.origin.replace(ThreadOrigin {
+            kind: OriginKind::Side,
+            thread_id: Some("lead".into()),
+        });
+        assert!(!thread.watches_pull_request(&settings));
+        thread.origin = origin;
+        // With nothing left to be told about, nobody is woken.
+        settings.wake_on_checks = false;
+        assert!(thread.watches_pull_request(&settings));
+        settings.wake_on_reviews = false;
+        assert!(!thread.watches_pull_request(&settings));
+    }
+
+    #[test]
     fn a_visit_clears_done_failed_and_woke() {
         let mut thread = thread("t", 1);
         assert!(!thread.is_unread());
@@ -477,11 +553,12 @@ mod tests {
     }
 
     #[test]
-    fn only_delegated_threads_have_a_parent() {
+    fn only_delegated_threads_and_side_conversations_have_a_parent() {
         let mut thread = thread("t", 1);
-        assert_eq!(thread.parent(), None);
+        assert_eq!((thread.parent(), thread.beside()), (None, None));
         for (kind, parent) in [
             (OriginKind::Delegate, Some(ThreadId::new("a"))),
+            (OriginKind::Side, Some(ThreadId::new("a"))),
             (OriginKind::Fork, None),
         ] {
             thread.origin = Some(ThreadOrigin {
@@ -489,6 +566,9 @@ mod tests {
                 thread_id: Some("a".into()),
             });
             assert_eq!(thread.parent(), parent.as_ref());
+            let is_side = kind == OriginKind::Side;
+            assert_eq!(thread.is_side(), is_side);
+            assert_eq!(thread.beside(), parent.as_ref().filter(|_| is_side));
         }
     }
 

@@ -3,6 +3,7 @@
 //! A row takes its title, its description and its anchor from here, so the search and the
 //! page cannot disagree. Rows that exist once per agent, project or device are not listed.
 
+use crate::phone::System;
 use crate::router::Section;
 use rustycrew_i18n::{Text, text};
 
@@ -69,6 +70,9 @@ entries! {
     TIME_FORMAT = General, "time-format",
         ("Time format", "Format de l’heure"),
         ("System default follows your browser or OS clock preference.", "Celui du système suit la préférence d’horloge du navigateur ou du système.");
+    KEEP_AWAKE = General, "keep-awake",
+        ("Keep the computer awake", "Garder l’ordinateur éveillé"),
+        ("The machine that runs RustyCrew does not fall asleep by itself while an agent works. Its screen may still turn off.", "La machine qui fait tourner RustyCrew ne se met pas en veille d’elle-même tant qu’un agent travaille. L’écran peut tout de même s’éteindre.");
     AGENT_TOOLS = General, "agent-tools",
         ("Give agents the RustyCrew tools", "Donner aux agents les outils RustyCrew"),
         ("Lets an agent list threads, hand work to another thread and schedule prompts.", "Permet à un agent de lister les fils, de confier du travail à un autre fil et de planifier des prompts.");
@@ -128,6 +132,16 @@ entries! {
         ("Version of the app", "Version de l’application"),
         ("The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree.", "Le bouton demande à GitHub s’il en existe une plus récente. Rien n’est demandé avant que vous appuyiez, et rien n’est installé sans votre accord.");
 
+    IOS_NOTICES = General, "ios-notices",
+        ("Notifications on iPhone and iPad", "Notifications sur iPhone et iPad"),
+        ("This app shows news of your threads only while it is open. Apple passes notifications on to a closed app only if its maker has a paid developer account, which RustyCrew does not have.", "Cette application ne donne des nouvelles de vos fils que lorsqu’elle est ouverte. Apple ne transmet des notifications à une application fermée que si son éditeur a un compte développeur payant, ce que RustyCrew n’a pas.");
+    IOS_LOCK = General, "ios-lock",
+        ("App lock", "Verrouillage de l’application"),
+        ("Ask for Face ID, Touch ID or the passcode of this device when RustyCrew opens, and after a minute away from it.", "Demander Face ID, Touch ID ou le code de cet appareil à l’ouverture de RustyCrew, et après une minute d’absence.");
+    IOS_VERSION = General, "ios-version",
+        ("Version of the app", "Version de l’application"),
+        ("On iPhone and iPad it does not update itself: build a newer one and install it over this one.", "Sur iPhone et iPad elle ne se met pas à jour seule : compilez une version plus récente et installez-la par-dessus.");
+
     MODE = Appearance, "mode",
         ("Color scheme", "Mode de couleur"),
         ("", "");
@@ -183,6 +197,10 @@ entries! {
         ("Word wrap", "Retour à la ligne"),
         ("Wrap long lines of code instead of scrolling sideways.", "Replie les longues lignes de code au lieu de défiler sur le côté.");
 
+    CHECK_UPDATES = About, "check-updates",
+        ("Look for new versions", "Chercher les nouvelles versions"),
+        ("The server asks GitHub when it starts, then once a day, whether a newer RustyCrew is out. Nothing is sent about you and nothing is installed.", "Le serveur demande à GitHub à son démarrage, puis une fois par jour, si un RustyCrew plus récent est sorti. Rien sur vous n’est envoyé et rien n’est installé.");
+
     SEND_KEY = Chat, "send-key",
         ("Send shortcut", "Raccourci d’envoi"),
         ("Choose when Enter sends a prompt or inserts a new line.", "Choisissez quand Entrée envoie un prompt ou insère une ligne.");
@@ -218,12 +236,22 @@ entries! {
         ("Open changes panels proactively", "Ouvrir les panneaux de changements d’office"),
         ("Open the changes or the pull request when a turn made some.", "Ouvre les changements ou la pull request quand un tour en a produit.");
 
+    MCP_SERVERS = Tools, "mcp-servers",
+        ("MCP servers", "Serveurs MCP"),
+        ("Programs and sites that give agents more tools. RustyCrew passes them to each agent when it starts, from the next message on, and leaves the agents’ own files alone.", "Programmes et sites qui donnent plus d’outils aux agents. RustyCrew les passe à chaque agent à son démarrage, dès le prochain message, sans toucher aux fichiers des agents.");
+    TOOLS_OF_AGENT = Tools, "tools-of-agent",
+        ("Provider and project", "Fournisseur et projet"),
+        ("Shows the MCP servers and skills that this provider has there. One that you turn off is left out of the threads of RustyCrew, and stays on in your terminal.", "Montre les serveurs MCP et les compétences que ce fournisseur y trouve. Ce que vous désactivez n’est plus donné aux fils de RustyCrew, et reste actif dans votre terminal.");
+
     AUTO_SETTLE = Threads, "auto-settle",
         ("Settle idle threads after", "Classer les fils inactifs après"),
         ("A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off.", "Un fil classé quitte la liste des fils actifs et revient à son prochain message. 0 désactive.");
     SETTLE_ON_MERGE = Threads, "settle-on-merge",
         ("Settle when the pull request ends", "Classer à la fin de la pull request"),
         ("Settle a thread when its pull request is merged or closed.", "Classe un fil quand sa pull request est fusionnée ou fermée.");
+    SNOOZE_OPTIONS = Threads, "snooze-options",
+        ("Snooze options", "Options de pause"),
+        ("The choices of every snooze menu, listed soonest first. A weekday means the next one after today.", "Les choix de tous les menus de pause, du plus proche au plus lointain. Un jour de la semaine désigne le prochain après aujourd’hui.");
     AUTO_RESUME = Threads, "auto-resume",
         ("Resume when the usage limit resets", "Reprendre quand la limite d’utilisation est levée"),
         ("A thread stopped by the usage limit goes on by itself once the limit is over. It never uses a reset or extra credit.", "Un fil arrêté par la limite d’utilisation reprend seul une fois la limite passée. Il n’utilise jamais de réinitialisation ni de crédit en plus.");
@@ -243,6 +271,18 @@ entries! {
     GIT_WRITER = SourceControl, "writer",
         ("Who writes them", "Qui les rédige"),
         ("An agent names new threads and drafts commit messages and pull requests. Without one, Claude Code names its threads with Haiku, other threads keep their first words, and messages come from the file names.", "Un agent nomme les nouveaux fils et prépare les messages de commit et les pull requests. Sans lui, Claude Code nomme ses fils avec Haiku, les autres gardent leurs premiers mots, et les messages viennent des noms de fichiers.");
+    WATCH_PULL_REQUESTS = SourceControl, "watch-pull-requests",
+        ("Wake agents for their pull request", "Réveiller les agents pour leur pull request"),
+        ("The agent of a thread gets a message when its pull request needs work. Each such turn uses your agent's limits. A thread can choose otherwise in its Pull request tab, and threads started by an agent are left out.", "L’agent d’un fil reçoit un message quand sa pull request demande du travail. Chaque tour lancé ainsi consomme les limites de votre agent. Un fil peut choisir autrement dans son onglet Pull request, et les fils lancés par un agent sont laissés de côté.");
+    WAKE_ON_CHECKS = SourceControl, "wake-on-checks",
+        ("Wake on failed checks", "Réveiller quand une vérification échoue"),
+        ("Applies to the threads that are woken for their pull request. Pull requests of outsiders are left out.", "S’applique aux fils réveillés pour leur pull request. Les pull requests de personnes extérieures sont laissées de côté.");
+    WAKE_ON_REVIEWS = SourceControl, "wake-on-reviews",
+        ("Wake on reviews and comments", "Réveiller pour les relectures et commentaires"),
+        ("From owners, members and collaborators of the repository, and from the bots you name below. What the GitHub account of the server writes does not count.", "Ceux des propriétaires, membres et collaborateurs du dépôt, et des robots que vous nommez ci-dessous. Ce qu’écrit le compte GitHub du serveur ne compte pas.");
+    WAKE_BOTS = SourceControl, "wake-bots",
+        ("Bots that may wake an agent", "Robots qui peuvent réveiller un agent"),
+        ("Names of their GitHub accounts, with commas between them. Their reviews are then read by your agents, except on pull requests where an outsider or another bot wrote. Empty ignores all bots.", "Noms de leurs comptes GitHub, séparés par des virgules. Vos agents lisent alors leurs relectures, sauf sur les pull requests où une personne extérieure ou un autre robot a écrit. Vide : tous les robots sont ignorés.");
     GIT_BRANCH_PREFIX = Worktrees, "branch-prefix",
         ("Branch prefix", "Préfixe des branches"),
         ("Put before the name of the branches that threads create.", "Placé devant le nom des branches créées par les fils.");
@@ -260,6 +300,8 @@ entries! {
 
 /// Rows that only the Android app has.
 const OF_APP: [&Entry; 3] = [&APP_NOTICES, &APP_LOCK, &APP_VERSION];
+/// Rows that only the app for iPhone and iPad has.
+const OF_IOS: [&Entry; 3] = [&IOS_NOTICES, &IOS_LOCK, &IOS_VERSION];
 /// Rows that the app has only after a choice in another one.
 const HIDDEN_ROWS: [&Entry; 4] = [
     &APP_NOTICES_BLOCKED,
@@ -273,6 +315,12 @@ const OF_BROWSER: [&Entry; 2] = [&NOTIFICATIONS, &NOTIFY_WAITING];
 /// Rows that match `query`, the best first: a title that starts with the words, then any
 /// title, then a description or the name of the page. Every word must be found.
 pub fn search(query: &str, in_app: bool) -> Vec<&'static Entry> {
+    let system = crate::phone::get().map(|phone| phone.system);
+    find(query, in_app.then(|| system.unwrap_or_default()))
+}
+
+/// `around` is the system of the app around the page, `None` in a browser.
+fn find(query: &str, around: Option<System>) -> Vec<&'static Entry> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
         return Vec::new();
@@ -280,8 +328,12 @@ pub fn search(query: &str, in_app: bool) -> Vec<&'static Entry> {
     let mut found: Vec<(u8, &'static Entry)> = ALL
         .iter()
         .filter(|entry| {
-            let others = if in_app { &OF_BROWSER[..] } else { &OF_APP };
-            !others.contains(entry) && !HIDDEN_ROWS.contains(entry)
+            let others = match around {
+                None => [&OF_APP[..], &OF_IOS],
+                Some(System::Android) => [&OF_BROWSER[..], &OF_IOS],
+                Some(System::Ios) => [&OF_BROWSER[..], &OF_APP],
+            };
+            !others.iter().any(|rows| rows.contains(entry)) && !HIDDEN_ROWS.contains(entry)
         })
         .filter_map(|entry| {
             let title = entry.title.get().to_lowercase();
@@ -358,6 +410,13 @@ mod tests {
     }
 
     #[test]
+    fn the_switches_of_the_machine_are_found() {
+        let first = |words| search(words, false).first().map(|e| e.id);
+        assert_eq!(first("computer awake"), Some("keep-awake"));
+        assert_eq!(first("new versions"), Some("check-updates"));
+    }
+
+    #[test]
     fn every_word_must_match_and_case_does_not_matter() {
         assert_eq!(
             search("SHELL terminals", false).first().map(|e| e.id),
@@ -377,6 +436,24 @@ mod tests {
             (first(true), first(false)),
             ("app-notices", "notifications")
         );
+    }
+
+    #[test]
+    fn each_system_has_its_own_rows() {
+        let has = |around, entry: &Entry| {
+            let found = find(entry.title.get(), around);
+            found.iter().any(|row| row.id == entry.id)
+        };
+        let systems = [None, Some(System::Android), Some(System::Ios)];
+        for row in OF_APP {
+            assert_eq!(systems.map(|around| has(around, row)), [false, true, false]);
+        }
+        for row in OF_IOS {
+            assert_eq!(systems.map(|around| has(around, row)), [false, false, true]);
+        }
+        for row in OF_BROWSER {
+            assert_eq!(systems.map(|around| has(around, row)), [true, false, false]);
+        }
     }
 
     #[test]

@@ -11,6 +11,7 @@ mod leader;
 mod ring;
 mod session;
 
+use rustycrew_platform::program::Program;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use tokio::sync::broadcast;
 
@@ -67,6 +68,18 @@ impl Terminal {
     pub fn open(spec: TermSpec) -> Result<Self, TermError> {
         Ok(Self {
             inner: Arc::new(Inner::start(spec)?),
+        })
+    }
+
+    /// One program with these arguments instead of a shell, which reads none of them. `shell` and
+    /// `command` are not used. The terminal ends with the program.
+    pub fn run(spec: TermSpec, program: Program) -> Result<Self, TermError> {
+        let spec = TermSpec {
+            command: None,
+            ..spec
+        };
+        Ok(Self {
+            inner: Arc::new(Inner::run(spec, program)?),
         })
     }
 

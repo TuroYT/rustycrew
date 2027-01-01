@@ -1,4 +1,5 @@
-//! What T3 Code has a setting for and RustyCrew has not.
+//! What T3 Code has a setting for and the import leaves out, mostly because RustyCrew has no such
+//! thing.
 
 use super::{Profile, projects};
 use serde_json::Value;

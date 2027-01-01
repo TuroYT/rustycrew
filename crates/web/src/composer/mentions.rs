@@ -1,7 +1,7 @@
 //! What `@`, `/`, `$` and `#` offer while typing, in a drawer on top of the composer.
 //! Styles: `styles/composer.css`.
 
-use super::input::AppCommand;
+use super::input::{AppCommand, Ask};
 use super::text::Trigger;
 use crate::app::App;
 use crate::fuzzy;
@@ -19,6 +19,16 @@ pub const FOUND_SHOWN: u32 = 30;
 const PAUSE_MS: u32 = 120;
 /// Commands and skills shown at most, for an agent with a long list.
 const COMMANDS_SHOWN: usize = 60;
+
+/// Where the message is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The screen that starts a thread.
+    Start,
+    Thread,
+    /// A conversation beside a thread.
+    Side,
+}
 
 /// What choosing a line does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,16 +130,17 @@ pub fn slash_entries(
     query: &str,
     agent: Option<&AgentInfo>,
     skills: &[Skill],
-    in_thread: bool,
+    place: Place,
     first: bool,
 ) -> Vec<Entry> {
     let mut all: Vec<Entry> = Vec::new();
     let can_plan = agent.is_some_and(|agent| agent.capabilities.plan);
     for (name, detail) in AppCommand::ALL {
         let command = match name {
-            "new" if in_thread => AppCommand::New,
-            "fork" if in_thread => AppCommand::Fork,
-            "clear" if in_thread => AppCommand::Clear,
+            "new" if place == Place::Thread => AppCommand::New,
+            "fork" if place == Place::Thread => AppCommand::Fork,
+            "side" if place == Place::Thread => AppCommand::Side(Ask::default()),
+            "clear" if place != Place::Start => AppCommand::Clear,
             "plan" => AppCommand::Plan,
             "model" => AppCommand::Model(None),
             "usage-limits" => AppCommand::UsageLimits,
@@ -138,6 +149,7 @@ pub fn slash_entries(
         let icon = match command {
             AppCommand::New => Icon::SquarePen,
             AppCommand::Fork => Icon::GitFork,
+            AppCommand::Side(_) => Icon::MessageCircle,
             AppCommand::Clear => Icon::Eraser,
             AppCommand::Plan => Icon::ListTodo,
             AppCommand::Model(_) => Icon::Bot,
@@ -164,6 +176,7 @@ pub fn slash_entries(
         let known = AppCommand::ALL
             .iter()
             .any(|(name, _)| *name == command.name)
+            || command.name == "btw"
             || skills.iter().any(|skill| skill.name == command.name);
         if known {
             continue;
@@ -589,12 +602,13 @@ mod tests {
             ("tidy", "Its own", ""),
         ]);
         let skills = [skill("tidy", SkillSource::Project)];
-        let all = slash_entries("", Some(&claude), &skills, true, true);
+        let all = slash_entries("", Some(&claude), &skills, Place::Thread, true);
         assert_eq!(
             names(&all),
             [
                 "/new",
                 "/fork",
+                "/side",
                 "/clear",
                 "/plan",
                 "/model",
@@ -605,16 +619,17 @@ mod tests {
                 "/skill:tidy"
             ]
         );
-        assert_eq!(all[7].detail, "<pr>");
-        assert_eq!(all[8].detail, "Run provider command");
-        assert_eq!(all[9].badge, Some((Icon::Folder, "Project".into())));
+        assert_eq!(all[8].detail, "<pr>");
+        assert_eq!(all[9].detail, "Run provider command");
+        assert_eq!(all[10].badge, Some((Icon::Folder, "Project".into())));
         // In the middle of a message an agent does not read its commands.
-        let later = slash_entries("", Some(&claude), &skills, true, false);
+        let later = slash_entries("", Some(&claude), &skills, Place::Thread, false);
         assert_eq!(
             names(&later),
             [
                 "/new",
                 "/fork",
+                "/side",
                 "/clear",
                 "/plan",
                 "/model",
@@ -625,17 +640,25 @@ mod tests {
     }
 
     #[test]
+    fn a_side_conversation_has_no_other_beside_it() {
+        // The app answers `/btw` itself, in the place of the agent.
+        let claude = agent(&[("btw", "Its own", "")]);
+        let all = slash_entries("", Some(&claude), &[], Place::Side, true);
+        assert_eq!(names(&all), ["/clear", "/plan", "/model", "/usage-limits"]);
+    }
+
+    #[test]
     fn a_new_thread_has_nothing_to_fork_or_leave() {
-        let all = slash_entries("", None, &[], false, true);
+        let all = slash_entries("", None, &[], Place::Start, true);
         assert_eq!(names(&all), ["/plan", "/model", "/usage-limits"]);
     }
 
     #[test]
     fn plan_is_explained_when_the_agent_has_none() {
         let claude = agent(&[]);
-        let all = slash_entries("pla", Some(&claude), &[], true, true);
+        let all = slash_entries("pla", Some(&claude), &[], Place::Thread, true);
         assert_eq!(all[0].off.as_deref(), Some("Claude Code has no plan mode"));
-        let nobody = slash_entries("pla", None, &[], true, true);
+        let nobody = slash_entries("pla", None, &[], Place::Thread, true);
         assert!(
             nobody[0]
                 .off
@@ -668,7 +691,7 @@ mod tests {
     #[test]
     fn typing_narrows_the_commands_and_marks_the_letters() {
         let claude = agent(&[("compact", "Free context", ""), ("zap", "Frobnicate", "")]);
-        let find = |query: &str| slash_entries(query, Some(&claude), &[], true, true);
+        let find = |query: &str| slash_entries(query, Some(&claude), &[], Place::Thread, true);
         // After the slash, so one more than in `compact`.
         assert_eq!(names(&find("com"))[0], "/compact");
         assert_eq!(find("com")[0].name_marks, [1, 2, 3]);
@@ -679,7 +702,7 @@ mod tests {
         assert!(find("zzzz").is_empty());
         // The prefix of a skill is no part of its name.
         let skills = [skill("été", SkillSource::System)];
-        let found = slash_entries("ét", Some(&claude), &skills, true, true);
+        let found = slash_entries("ét", Some(&claude), &skills, Place::Thread, true);
         assert_eq!(found[0].name_marks, [7, 8]);
     }
 

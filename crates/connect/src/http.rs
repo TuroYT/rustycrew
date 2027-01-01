@@ -201,7 +201,10 @@ fn router(app: Shared) -> Router {
         .route("/api/sessions", get(sessions))
         .route("/api/sessions/{id}", delete(end_session))
         .route("/api/members", get(members::list))
-        .route("/api/members/{id}", put(members::disable))
+        .route(
+            "/api/members/{id}",
+            put(members::disable).delete(members::delete),
+        )
         .route("/api/invitations", post(members::invite))
         .route("/api/invitations/{id}", delete(members::cancel))
         .route("/api/join/look", post(members::look))

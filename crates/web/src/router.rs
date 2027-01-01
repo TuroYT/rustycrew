@@ -79,6 +79,7 @@ sections! {
         Diffs = "diffs", ("Diffs & pull requests", "Diffs et pull requests");
         Keybindings = "keybindings", ("Keybindings", "Raccourcis clavier");
         Providers = "providers", ("Providers", "Fournisseurs");
+        Tools = "tools", ("MCP & skills", "MCP et compétences");
         Threads = "threads", ("Threads", "Fils");
         ScheduledTasks = "scheduled-tasks", ("Scheduled tasks", "Tâches planifiées");
         Projects = "projects", ("Projects", "Projets");
@@ -431,7 +432,7 @@ impl Router {
             else {
                 return;
             };
-            let own = link.origin() == location().origin().unwrap_or_default();
+            let own = is_own(&link);
             let elsewhere = link.has_attribute("target") || link.has_attribute("download");
             if !own || elsewhere || link.pathname().starts_with("/api/") {
                 return;
@@ -445,6 +446,15 @@ impl Router {
             self.follow(path, &link.search());
         });
     }
+}
+
+/// Whether a link leads to this page's own place. Browsers give no origin to the links of a scheme
+/// that they do not know, such as the one of the iPhone app, so its parts are compared.
+pub fn is_own(link: &web_sys::HtmlAnchorElement) -> bool {
+    let here = location();
+    here.protocol()
+        .is_ok_and(|protocol| protocol == link.protocol())
+        && here.host().is_ok_and(|host| host == link.host())
 }
 
 fn current() -> Address {

@@ -22,9 +22,9 @@ The Android app is described in [ANDROID.md](ANDROID.md). It uses the same chann
 2. Open `https://connect.example.com`. Type the setup code, a name and a password.
 3. The machine list is empty and shows the command to run.
 
-### Invite a member, reset one, disable one
+### Invite a member, reset one, disable one, delete one
 
-All three are in Settings > Members, for the owner.
+All four are in Settings > Members, for the owner.
 
 - **Invite a member** makes a link, `https://connect.example.com/join#7K2M-9QXD-0HTR`, valid for 24 hours and
   once. The code is after `#`, so no log or referrer has it. The owner sends it by any means. The
@@ -36,6 +36,10 @@ All three are in Settings > Members, for the owner.
   refuses sign-in and cancels the member's reset link. Machines, approvals and their data stay, so
   **Enable** brings the account back: the member signs in again, and the machines reconnect by
   themselves. The owner cannot be disabled and has no link: `reset-owner` is for that.
+- **Delete** asks first, then removes the account for good, disabled or not: sessions, known browsers,
+  machines, links and activity go, and every socket closes at once. The name is free again. What is on
+  the machines of the member stays there, and each can be linked to another account. The owner cannot
+  be deleted.
 
 A wrong code on `/join` counts against the address like a wrong setup code.
 
@@ -91,7 +95,7 @@ cannot delete theirs.
 | Time to send the headers of a first request, or a body | 30 s |
 | Time between two requests on one connection, headers included | 150 s |
 | Sockets opened by the machines of an account | 60 at once, then one a second |
-| Sockets of the browsers of an account | 64 |
+| Sockets of the browsers of an account | 160: a page has one for each machine that is online |
 | Pages of an account waiting for the machine list | 32 |
 | Link requests that one account holds | 8 |
 | Bytes that a member sends through the relay | 4 MiB/s after 64 MiB, all sockets together |
@@ -118,6 +122,33 @@ over 30 days, and one bar for each of those days.
    `/m/{machine}/#pair=CODE`. It is the default when the machine listens on its own only.
 3. The whole app opens at `/m/{machine}/…`. The name of the machine, above the sidebar, is a menu of
    the others. Choosing one loads the page again, so nothing of one machine is left for the next.
+4. With more than one machine, the sidebar has a second list, **All machines**: see below.
+
+### All machines in one list
+
+The page of a machine and the page of the account list the threads of every machine that approved this
+browser. `crates/web/src/fleet/` does it:
+
+- Each other machine that is online gets a socket and an encrypted session of its own, opened with the key
+  that this browser was approved with. The machine applies its own rules to it: watch only, the rule
+  for browsers, a revoked device. Nothing new is asked of the Connect server.
+- That session only feeds the list: the `Hello`, the changes of the shell, and `threads.search`. Opening a
+  thread of another machine loads the page of that machine. Rows go by machine and id together, so a
+  hostile machine cannot take the place of a thread of another.
+- A page that is hidden for a minute closes these sessions, and opens them again when it is looked at.
+- The browser remembers the 60 latest threads of each machine, for when it is away: titles, projects,
+  branches, pull request numbers and dates, never messages. They go when the machine refuses this browser, when it leaves
+  the list, and when the sign-in page shows.
+
+| State of a machine | What the list says |
+|---|---|
+| Off, or without network | "Offline since 14:02", its last known threads without what they do |
+| Never approved this browser, or revoked it | "Not approved here", with a link to approve it. No thread |
+| Takes no browsers | "Closed to browsers", no thread |
+| Another version | "Page too old" or "RustyCrew too old" |
+| Online and silent | "Does not answer", with the reason as a tooltip |
+
+A page that the machine itself serves knows no other machine, and the Android app shows one at a time.
 
 The approval stays until it is revoked or unused for 30 days, as for any device today. The
 browser may also lose its key when site data is erased, so the client asks for persistent
@@ -272,7 +303,7 @@ Android app ---- the same session, straight to /peer on LAN or Tailscale, or thr
 
 ### Limits
 
-32 circuits per machine, 64 streams per circuit, 8 MiB per message, 20 MiB per attachment, 20 machines per account by default, 64 client sockets per account on Connect. A handshake has 10
+32 circuits per machine, 64 streams per circuit, 8 MiB per message, 20 MiB per attachment, 20 machines per account by default, 160 client sockets per account on Connect. A handshake has 10
 seconds. At most 8 are unfinished at once for each address on `/peer` and for each account
 through Connect. The two are counted apart, so one cannot use up the other.
 
@@ -415,6 +446,7 @@ the device signs the handshake hash. Each connection has new session keys.
 | Unlink on the machine | At once, even when Connect is down |
 | Remove a machine in Connect | At once. LAN and Tailscale access is untouched |
 | Disable a member | At once: sessions, circuits and links close |
+| Delete a member | At once: the same, and the account and its machines are gone from Connect |
 
 ## What a compromised Connect server can do
 
@@ -603,9 +635,8 @@ What can be written in parallel:
 
 ## Later
 
-- **One sidebar for all machines**, with search across them. `App`, `Shell` and `Net` hold one
-  server each today. All client state must first be keyed by machine and id together, so that a
-  hostile machine cannot reuse the thread id of another. The socket already carries several circuits.
+- **The list of all machines in the Android app.** The app holds one session for its page today.
+- One socket for the sessions of all machines: it already carries several circuits.
 - Passkeys for the Connect account. They would not protect machines, which approval already does.
 
 ## Choices and what was rejected

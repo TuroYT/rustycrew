@@ -9,7 +9,9 @@ mod moving;
 mod queue;
 mod restart;
 mod resume;
+mod side;
 mod stops;
+mod tooling;
 mod turns;
 mod workspaces;
 
@@ -118,6 +120,8 @@ fn open_app(data: PathBuf, timing: Timing) -> Shared {
         dictation: Default::default(),
         counting: Default::default(),
         resets: Default::default(),
+        awake: Default::default(),
+        updates: Default::default(),
         machine: rustycrew_peer::MachineSecret::generate().unwrap(),
         config,
     })
@@ -142,7 +146,7 @@ impl World {
         app.store.project_save(&project).await.unwrap();
         let world = Self { app, project, dir };
         let agents = ["fake", "other"].map(|id| (id.into(), world.agent(id)));
-        let off = ["claude", "codex", "opencode", "gemini"].map(|id| {
+        let off = ["claude", "codex", "opencode", "gemini", "copilot"].map(|id| {
             let settings = AgentSettings {
                 enabled: false,
                 ..AgentSettings::default()
@@ -186,6 +190,7 @@ impl World {
             name: "Prepare".into(),
             command: (*command).into(),
             on_worktree: true,
+            ..ProjectAction::default()
         };
         self.project.actions = commands.iter().map(action).collect();
         self.app.store.project_save(&self.project).await.unwrap();

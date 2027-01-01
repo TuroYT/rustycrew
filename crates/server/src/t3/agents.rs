@@ -1,7 +1,10 @@
 //! Provider instances of T3 Code as agents of RustyCrew.
 
 use super::{Pick, Profile, blocked, change, line, read::expand, text};
-use crate::{api::settings::check_agent, catalog};
+use crate::{
+    api::{accounts, settings::check_agent},
+    catalog,
+};
 use rustycrew_proto::*;
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, path::Path};
@@ -50,7 +53,7 @@ pub fn id_of<'a>(found: &'a [Found], instance: &str) -> Option<&'a AgentId> {
 }
 
 /// The kinds that both programs know: the driver in T3 Code, the agent here, its program, its name.
-const KINDS: [(&str, &str, Driver, &str, &str); 3] = [
+const KINDS: [(&str, &str, Driver, &str, &str); 4] = [
     (
         "claudeAgent",
         "claude",
@@ -60,9 +63,16 @@ const KINDS: [(&str, &str, Driver, &str, &str); 3] = [
     ),
     ("codex", "codex", Driver::Codex, "codex", "Codex"),
     ("opencode", "opencode", Driver::Acp, "opencode", "OpenCode"),
+    (
+        "githubCopilot",
+        "copilot",
+        Driver::Acp,
+        "copilot",
+        "GitHub Copilot",
+    ),
 ];
 
-/// Every instance of T3 Code. The three that exist without being set up are listed too, so that
+/// Every instance of T3 Code. Those that exist without being set up are listed too, so that
 /// models can name them.
 pub fn found(profile: &Profile) -> Vec<Found> {
     let object = |key: &str| profile.settings.get(key).and_then(Value::as_object);
@@ -182,9 +192,14 @@ fn setup(instance: &str, entry: &Value, driver: &str, home: &Path) -> Result<Set
         None if driver.is_empty() => return Err("Its entry has no driver.".into()),
         None => return Err(format!("RustyCrew has no agent of the kind {driver}.")),
     }
-    // A new agent of the OpenCode kind gets nothing from RustyCrew but what is written here.
-    if driver == "opencode" && !setup.built_in {
-        setup.args.insert(0, "acp".into());
+    // A new agent of one of these kinds gets nothing from RustyCrew but what is written here.
+    let acp = match driver {
+        "opencode" => Some("acp"),
+        "githubCopilot" => Some("--acp"),
+        _ => None,
+    };
+    if let Some(argument) = acp.filter(|_| !setup.built_in) {
+        setup.args.insert(0, argument.into());
     }
     if of("serverUrl").is_some() {
         setup
@@ -350,10 +365,12 @@ impl Setup {
 pub fn apply(
     stored: &Settings,
     next: &mut Settings,
-    found: &[Found],
+    found: &mut [Found],
     pick: Pick<'_>,
 ) -> Vec<Option<String>> {
     let mut problems = Vec::new();
+    // With every agent that can be taken, chosen or not, so that the preview tells the same.
+    let mut all = stored.clone();
     for one in found {
         let setup = match &one.setup {
             Ok(setup) => setup,
@@ -368,6 +385,17 @@ pub fn apply(
             problems.push(Some(error.message));
             continue;
         }
+        // Settings are saved all at once: an account folder that is refused would take the rest
+        // of the import with it.
+        let mut with = all.clone();
+        with.agents.insert(one.id.clone(), agent.clone());
+        if let Err(error) = accounts::settle(&mut with, &all) {
+            problems.push(Some(error.message.clone()));
+            // Nothing else of the import may name it.
+            one.setup = Err(error.message);
+            continue;
+        }
+        all = with;
         problems.push(None);
         let changes = agent != before.cloned().unwrap_or_default();
         if changes && pick.has(&line_id(one)) {

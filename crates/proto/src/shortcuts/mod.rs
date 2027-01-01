@@ -100,6 +100,27 @@ pub fn overlap(a: &When, b: &When) -> bool {
     })
 }
 
+/// The keys of a project action. They fire wherever one types but in a terminal, so they need
+/// Ctrl, Alt or Cmd, unless they are a function key.
+pub fn action_chord(text: &str) -> Result<Chord, String> {
+    let chord: Chord = text
+        .parse()
+        .map_err(|error: ChordError| error.to_string())?;
+    let modified = chord.primary || chord.ctrl || chord.meta || chord.alt;
+    let function = chord
+        .key
+        .strip_prefix('f')
+        .is_some_and(|number| number.parse::<u8>().is_ok());
+    if !modified && !function {
+        return Err(t!(
+            "Add Ctrl, Alt or Cmd to this key, or use a function key.",
+            "Ajoutez Ctrl, Alt ou Cmd à cette touche, ou prenez une touche de fonction."
+        )
+        .into());
+    }
+    Ok(chord)
+}
+
 /// A single printable key would fire while typing, unless the condition keeps it away from
 /// text fields.
 pub fn check_chord(chord: &Chord, when: &str) -> Result<(), String> {
@@ -114,4 +135,21 @@ pub fn check_chord(chord: &Chord, when: &str) -> Result<(), String> {
         .into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_action_never_takes_a_key_one_types() {
+        for fine in ["mod+shift+t", "alt+9", "ctrl+enter", "f5", "shift+f12"] {
+            assert!(action_chord(fine).is_ok(), "{fine}");
+        }
+        for wrong in [
+            "", "t", "f", "shift+t", "enter", "escape", "tab", "arrowup", "mod+",
+        ] {
+            assert!(action_chord(wrong).is_err(), "{wrong}");
+        }
+    }
 }

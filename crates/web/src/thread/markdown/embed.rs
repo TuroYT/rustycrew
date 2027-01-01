@@ -28,10 +28,13 @@ struct Named {
 
 /// An image of Markdown. `None` leaves it to be a link.
 pub(super) fn image(url: &str, children: &[Inline], place: Place) -> Option<AnyView> {
-    if !place.media || safe_url(url).is_some() {
+    if place.growing || safe_url(url).is_some() {
         return None;
     }
     let path = local(url);
+    if !place.media && !place.with_root(|root| is_picture(&path, root))? {
+        return None;
+    }
     let label = match plain(children) {
         text if text.is_empty() => path.clone(),
         text => text,
@@ -54,12 +57,17 @@ pub(super) fn image(url: &str, children: &[Inline], place: Place) -> Option<AnyV
 
 /// A paragraph that holds nothing but paths of media, one per line, shows them.
 pub(super) fn alone(children: &[Inline], place: Place) -> Option<AnyView> {
-    if !place.media {
+    if !place.media || place.growing {
         return None;
     }
     let found = place.with_root(|root| paths(children, root))??;
     let shown = found.into_iter().map(|named| embed(named, place));
     Some(shown.collect_view().into_any())
+}
+
+/// Whether a path names a picture of the workspace.
+fn is_picture(path: &str, root: &str) -> bool {
+    shown_path(path, root).is_some_and(|path| media_kind(&path) == Some(MediaKind::Image))
 }
 
 /// The address of a link or image as the path it names.
@@ -320,6 +328,38 @@ mod tests {
         let named = "Capture d’écran.png";
         assert_eq!(found(&format!("![](<{named}>)")), one(named, true));
         assert_eq!(found("a.png\n`b.jpg`").map(|all| all.len()), Some(2));
+    }
+
+    #[test]
+    fn only_pictures_of_the_workspace_are_inserted_everywhere() {
+        let shown =
+            |url: &str| safe_url(url).is_none() && is_picture(&local(url), "/home/ada/my ledger");
+        for url in [
+            "shot.png",
+            "./out/%C3%A9%20a.JPG",
+            "/home/ada/my%20ledger/a%20b/c.png",
+            "file:///home/ada/my%20ledger/a.gif",
+            "Screen Shot 2.png",
+        ] {
+            assert!(shown(url), "{url}");
+        }
+        for url in [
+            "",
+            "https://a.b/tracker.png",
+            "HTTP://a.b/x.png",
+            "//a.b/x.png",
+            "data:image/png;base64,AAAA",
+            "javascript:x.png",
+            "/etc/a.png",
+            "../a.png",
+            "%2E%2E/a.png",
+            "/home/ada/my ledger2/a.png",
+            "a.svg",
+            "a.html",
+            "a.mp4",
+        ] {
+            assert!(!shown(url), "{url}");
+        }
     }
 
     #[test]

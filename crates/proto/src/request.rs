@@ -40,6 +40,13 @@ pub enum RequestBody {
     Plan {
         markdown: String,
     },
+    /// A password or a key that must not be in the conversation.
+    Secret {
+        /// What it is, e.g. `STRIPE_API_KEY`.
+        name: String,
+        /// What the agent needs it for.
+        reason: String,
+    },
     /// From a newer peer. Cannot be sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -95,5 +102,9 @@ pub enum RequestAnswer {
     },
     RejectPlan {
         feedback: String,
+    },
+    /// Goes to a private file. The agent is told where that is, and no row keeps the text.
+    Secret {
+        value: SecretText,
     },
 }

@@ -28,7 +28,8 @@ You can [install it](getting-started.md) on Linux, macOS or Windows, or build it
   the way you would in a terminal, with your account and your configuration.
 
 An optional [desktop window](desktop-window.md) shows the same page outside of the browser. There are
-also an [Android app](pairing.md#with-the-android-app) and a [relay to host
+also an [Android app](pairing.md#with-the-android-app), one for
+[iPhone and iPad](pairing.md#with-the-iphone-and-ipad-app), and a [relay to host
 yourself](pairing.md#from-anywhere-without-tailscale), for when you are away.
 
 Closing the page does not stop an agent. Stopping the server does.
@@ -42,7 +43,7 @@ Closing the page does not stop an agent. Stopping the server does.
 | Turn | Your message and all the work the agent does until it stops. |
 | Checkout | The project folder itself, with the branch that is checked out there. |
 | Worktree | A second folder of the same git repository, with a branch of its own. A thread can have one. |
-| Provider | The name of an agent in the settings: Claude Code, Codex, OpenCode, Gemini CLI, or one you add. |
+| Provider | The name of an agent in the settings: Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot, or one you add. |
 | Device | A browser, a phone or a window that was paired with the server. |
 
 ## Where to go next

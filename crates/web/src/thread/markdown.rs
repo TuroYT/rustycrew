@@ -35,6 +35,7 @@ pub fn Markdown(
     #[prop(into)]
     streaming: Signal<bool>,
     /// Pictures, videos and sounds of the workspace that the text names are shown in it.
+    /// Without it, only the pictures it inserts as `![text](path)` are.
     #[prop(optional)]
     media: bool,
 ) -> impl IntoView {
@@ -138,6 +139,8 @@ struct Place {
     thread: StoredValue<Option<(ThreadId, String)>>,
     /// See [`Markdown`].
     media: bool,
+    /// Still being written: nothing is loaded yet.
+    growing: bool,
 }
 
 impl Place {
@@ -151,6 +154,7 @@ impl Place {
         Self {
             thread: StoredValue::new(thread),
             media,
+            growing: false,
         }
     }
 
@@ -199,8 +203,8 @@ fn TopBlock(
             view! { <CodeBlock language text/> }.into_any()
         }
         None => {
-            let media = place.media && !growing.get();
-            let place = Place { media, ..place };
+            let growing = growing.get();
+            let place = Place { growing, ..place };
             let blocks = source.with(|source| references.with(|known| parse(source, known)));
             blocks_view(blocks, place)
         }

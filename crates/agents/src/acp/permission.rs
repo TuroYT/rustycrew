@@ -62,8 +62,13 @@ fn of_kind(offers: &[Offer], kind: OptionKind) -> Option<&Offer> {
 /// What the user has to know before allowing: a lasting grant is as wide as the agent says.
 pub(super) fn conditions(offers: &[Offer]) -> Option<String> {
     let always = of_kind(offers, OptionKind::AllowAlways)?;
+    let once = of_kind(offers, OptionKind::AllowOnce);
+    // The button says the same words.
+    if once.is_some() && always.name.eq_ignore_ascii_case("always allow") {
+        return None;
+    }
     let told = format!("“Always allow” tells the agent: “{}”.", always.name);
-    Some(match of_kind(offers, OptionKind::AllowOnce) {
+    Some(match once {
         Some(_) => told,
         None => format!("{told} It cannot be allowed only once."),
     })
@@ -201,6 +206,15 @@ mod tests {
             "b"
         );
         assert_eq!(id_of(&approve_once(&offers).unwrap()), "a");
+    }
+
+    #[test]
+    fn a_grant_named_like_the_button_needs_no_explanation() {
+        let always = json!({ "optionId": "a", "kind": "allow_always", "name": "Always Allow" });
+        let once = json!({ "optionId": "o", "kind": "allow_once", "name": "Allow" });
+        assert_eq!(conditions(&offers(&json!([&always, once]))), None);
+        let alone = conditions(&offers(&json!([always]))).unwrap();
+        assert!(alone.contains("only once"), "{alone}");
     }
 
     #[test]

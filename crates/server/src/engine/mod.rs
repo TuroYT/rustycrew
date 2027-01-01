@@ -15,8 +15,11 @@ mod organize;
 mod queue;
 mod recovery;
 mod resume;
+mod review;
+mod secrets;
 mod session;
 mod setup;
+mod side;
 mod timeline;
 mod transcript;
 mod turn;
@@ -43,6 +46,7 @@ use rustycrew_agents::capabilities;
 use rustycrew_git::GitError;
 use rustycrew_platform::group::Group;
 use rustycrew_proto::{rpc::*, *};
+pub use secrets::Outcome as SecretOutcome;
 use session::ForkPoint;
 use std::{
     collections::HashMap,
@@ -530,8 +534,17 @@ impl Engine {
     }
 
     pub async fn update(&self, app: &Shared, id: &ThreadId, patch: ThreadPatch) -> Reply<Thread> {
-        self.ask(app, id, |actor| Box::pin(actor.update(patch)))
-            .await
+        let archived = patch.archived;
+        if archived == Some(true) {
+            self.refuse_if_side_works(app, id).await?;
+        }
+        let thread = self
+            .ask(app, id, |actor| Box::pin(actor.update(patch)))
+            .await?;
+        if let Some(archived) = archived {
+            self.archive_sides(app, id, archived).await;
+        }
+        Ok(thread)
     }
 
     /// Deletes the conversation. The worktree goes only if asked, with its uncommitted

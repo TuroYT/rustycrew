@@ -1,10 +1,11 @@
-//! What the agent waits for, as the last cards of the conversation: approvals, and plans
+//! What the agent waits for, as the last cards of the conversation: approvals, secrets, and plans
 //! that no row shows. Questions are answered in the message field. Styles:
 //! `styles/thread.css`.
 
 use super::chat::Chat;
 use super::plan::PlanCard;
 use super::rows::notice;
+use super::secret::SecretCard;
 use super::tool::{Changes, Fields};
 use crate::commands::focus;
 use crate::ui::float::{Align, Side, on_resize};
@@ -41,7 +42,9 @@ pub fn Requests() -> impl IntoView {
             requests
                 .iter()
                 .filter(|request| match &request.body {
-                    RequestBody::Approval { .. } | RequestBody::Unknown => true,
+                    RequestBody::Approval { .. }
+                    | RequestBody::Secret { .. }
+                    | RequestBody::Unknown => true,
                     RequestBody::Questions { .. } => false,
                     // The row of the plan has the buttons.
                     RequestBody::Plan { .. } => rows.with(|rows| {
@@ -72,6 +75,9 @@ pub fn Requests() -> impl IntoView {
                 let reply = Reply::to(chat, id);
                 view! { <PlanCard key=key.clone() markdown reply=Signal::stored(Some(reply))/> }
                     .into_any()
+            }
+            RequestBody::Secret { name, reason } => {
+                view! { <SecretCard id name reason/> }.into_any()
             }
             RequestBody::Questions { .. } => ().into_any(),
             RequestBody::Unknown => notice(
@@ -470,6 +476,7 @@ fn on_digits(chat: Chat, own: StoredValue<RequestId>, run: impl Fn(u8) + 'static
             && !held
             && !event.default_prevented()
             && focus().is_on_page()
+            && chat.app.commands.take(&event)
             && armed.get_value()
             && untrack(|| chat.can_act())
         {

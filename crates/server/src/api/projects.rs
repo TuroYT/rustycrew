@@ -12,6 +12,7 @@ use crate::{
 };
 use rustycrew_git::Repo;
 use rustycrew_platform::path::{Identity, is_plain_name, is_same_disk, strip_prefix};
+use rustycrew_proto::shortcuts::action_chord;
 use rustycrew_proto::{rpc::*, *};
 use rustycrew_store::StoreError;
 use std::{
@@ -364,7 +365,9 @@ pub async fn update(app: &Shared, call: ProjectUpdate) -> Reply<Project> {
         None | Some(AgentBrowser::Unknown) => {}
         known => project.agent_browser = known,
     }
-    project.actions = clean_actions(sent.actions)?;
+    let mut actions = sent.actions;
+    keep_unsaid(&mut actions, &project.actions);
+    project.actions = clean_actions(actions)?;
     if let Some(config) = &sent.default_config
         && !agent_exists(app, &config.agent).await?
     {
@@ -401,6 +404,23 @@ fn clean_name(name: &str) -> Reply<String> {
     Ok(name.to_owned())
 }
 
+/// An older client says nothing of the picture and the keys: those of the action of the same
+/// name stay.
+fn keep_unsaid(sent: &mut [ProjectAction], stored: &[ProjectAction]) {
+    for action in sent {
+        let name = action.name.trim().to_lowercase();
+        if let Some(known) = stored
+            .iter()
+            .find(|known| known.name.to_lowercase() == name)
+        {
+            action.icon = action.icon.or(known.icon);
+            if action.shortcut.is_none() {
+                action.shortcut.clone_from(&known.shortcut);
+            }
+        }
+    }
+}
+
 pub(crate) fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAction>> {
     if actions.len() > MAX_ACTIONS {
         return Err(invalid(format!(
@@ -408,6 +428,7 @@ pub(crate) fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAct
         )));
     }
     let mut seen = HashSet::new();
+    let mut keys_seen = HashSet::new();
     let mut clean = Vec::with_capacity(actions.len());
     for action in actions {
         let name = action.name.trim();
@@ -429,10 +450,28 @@ pub(crate) fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAct
         if !seen.insert(name.to_lowercase()) {
             return Err(invalid(format!("Two actions are called “{name}”.")));
         }
+        let shortcut = match action.shortcut.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(keys) => {
+                let chord = action_chord(keys).map_err(|_| {
+                    invalid(format!(
+                        "The shortcut of “{name}” needs Ctrl, Alt or Cmd, or a function key."
+                    ))
+                })?;
+                if !keys_seen.insert(chord.to_string()) {
+                    return Err(invalid(format!(
+                        "The shortcut of “{name}” is already that of another action."
+                    )));
+                }
+                Some(chord.to_string())
+            }
+        };
         clean.push(ProjectAction {
             name: name.to_owned(),
             command: command.to_owned(),
             on_worktree: action.on_worktree,
+            icon: action.icon.filter(|icon| *icon != ActionIcon::Play),
+            shortcut,
         });
     }
     Ok(clean)
@@ -449,11 +488,13 @@ pub async fn remove(app: &Shared, call: ProjectRemove) -> Reply<()> {
             "A thread could not be read, and it may belong to this project. The log of the server names it.",
         )
     })?;
-    let ids: Vec<ThreadId> = threads
+    let mut threads: Vec<Thread> = threads
         .into_iter()
         .filter(|thread| thread.project_id == project.id)
-        .map(|thread| thread.id)
         .collect();
+    // Side conversations first: they go with their thread, and would be missing after it.
+    threads.sort_by_key(|thread| !thread.is_side());
+    let ids: Vec<ThreadId> = threads.into_iter().map(|thread| thread.id).collect();
     // Through the engine, so that agents stop and tokens and terminals go with their thread.
     for id in &ids {
         app.engine.delete(app, id, false).await?;
@@ -520,8 +561,53 @@ mod tests {
         ProjectAction {
             name: name.into(),
             command: command.into(),
-            on_worktree: false,
+            ..ProjectAction::default()
         }
+    }
+
+    #[test]
+    fn what_an_older_client_does_not_say_stays() {
+        let stored = [ProjectAction {
+            icon: Some(ActionIcon::Test),
+            shortcut: Some("mod+shift+u".into()),
+            ..action("Dev", "run")
+        }];
+        let mut sent = [action(" dev ", "run all"), action("New", "x")];
+        keep_unsaid(&mut sent, &stored);
+        assert_eq!(sent[0].icon, Some(ActionIcon::Test));
+        assert_eq!(sent[0].shortcut.as_deref(), Some("mod+shift+u"));
+        assert_eq!((sent[1].icon, &sent[1].shortcut), (None, &None));
+        // Saying so does change them.
+        let mut said = [ProjectAction {
+            icon: Some(ActionIcon::Play),
+            shortcut: Some(String::new()),
+            ..action("Dev", "run")
+        }];
+        keep_unsaid(&mut said, &stored);
+        let clean = clean_actions(said.to_vec()).unwrap();
+        assert_eq!((clean[0].icon, &clean[0].shortcut), (None, &None));
+    }
+
+    #[test]
+    fn a_picture_of_a_newer_peer_is_not_an_error() {
+        let read = |json: &str| serde_json::from_str::<ProjectAction>(json).unwrap().icon;
+        let with = r#"{"name":"a","command":"b","icon":"test"}"#;
+        assert_eq!(read(with), Some(ActionIcon::Test));
+        assert_eq!(read(r#"{"name":"a","command":"b","icon":"rocket"}"#), None);
+        assert_eq!(read(r#"{"name":"a","command":"b"}"#), None);
+    }
+
+    #[test]
+    fn the_shortcut_of_an_action_is_tidied_and_unique() {
+        let with = |name: &str, keys: &str| ProjectAction {
+            shortcut: Some(keys.into()),
+            ..action(name, "true")
+        };
+        let clean = clean_actions(vec![with("a", " Mod+Shift+T "), with("b", " ")]).unwrap();
+        assert_eq!(clean[0].shortcut.as_deref(), Some("mod+shift+t"));
+        assert_eq!(clean[1].shortcut, None);
+        assert!(clean_actions(vec![with("a", "t")]).is_err());
+        assert!(clean_actions(vec![with("a", "mod+t"), with("b", "Mod+T")]).is_err());
     }
 
     #[test]

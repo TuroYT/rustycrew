@@ -30,6 +30,13 @@ pub fn tab(now: Millis, id: &str, thread: &str) -> BrowserTab {
     }
 }
 
+fn demo_release() -> NewerRelease {
+    NewerRelease {
+        version: "9.0.0".into(),
+        url: "https://github.com/TuroYT/rustycrew/releases".into(),
+    }
+}
+
 /// The buttons of the page: where they are, and what they say.
 static BUTTONS: [(PageArea, &str); 3] = [
     (button(24.0), "Delete"),
@@ -221,6 +228,19 @@ impl Demo {
                 name: Some("Chromium".into()),
                 path: Some("/usr/bin/chromium".into()),
                 problem: None,
+            }),
+            Call::AwakeGet(_) => ok(Awake {
+                held: true,
+                problem: None,
+            }),
+            // A newer release only when asked for, so that no other screen shows its notice.
+            Call::UpdateGet(_) => ok(UpdateStatus {
+                newer: super::asks_for("update").then(demo_release),
+                checked_at: Some(now),
+            }),
+            Call::UpdateCheck(_) => ok(UpdateStatus {
+                newer: Some(demo_release()),
+                checked_at: Some(now),
             }),
             Call::DevServersList(_) if super::asks_for("noserver") => ok(Vec::<DevServer>::new()),
             Call::DevServersList(_) => ok(data::dev_servers()),

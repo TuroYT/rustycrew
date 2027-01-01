@@ -6,7 +6,7 @@ mod edit;
 pub mod finder;
 mod folders;
 mod media;
-pub use media::load_media;
+mod pdf;
 mod search;
 mod source;
 mod table;
@@ -22,6 +22,7 @@ use crate::app::use_app;
 use crate::prefs::storage;
 use leptos::html;
 use leptos::prelude::*;
+pub use media::load_media;
 use rustycrew_i18n::t;
 use rustycrew_proto::ThreadId;
 

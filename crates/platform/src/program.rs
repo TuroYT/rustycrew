@@ -36,13 +36,39 @@ pub const NOT_FROM_FOLDER: (&str, &str) = ("NoDefaultCurrentDirectoryInExePath",
 
 /// The folders where commands are found. On Windows, those of the system's settings and the
 /// usual ones of agents follow the ones this server was started with: a program installed
-/// since then is found without starting the server again.
+/// since then is found without starting the server again. Elsewhere, the folders that the
+/// installers of agents use follow: a server started by the system often has a short `PATH`.
 pub fn search_path() -> OsString {
     let own = env::var_os("PATH").unwrap_or_default();
     #[cfg(windows)]
     return windows::search_path(own);
     #[cfg(not(windows))]
-    own
+    with_usual(own, env::home_dir().as_deref())
+}
+
+/// Folders of the home folder where the installers of agents put a command.
+#[cfg(not(windows))]
+const OF_INSTALLERS: [&str; 2] = [".local/bin", ".opencode/bin"];
+
+#[cfg(not(windows))]
+fn with_usual(own: OsString, home: Option<&Path>) -> OsString {
+    let Some(home) = home.filter(|home| home.is_absolute()) else {
+        return own;
+    };
+    let mut folders: Vec<PathBuf> = env::split_paths(&own).collect();
+    if own.is_empty() {
+        folders.clear();
+    }
+    let before = folders.len();
+    for folder in OF_INSTALLERS.map(|folder| home.join(folder)) {
+        if !folders.contains(&folder) && folder.is_dir() {
+            folders.push(folder);
+        }
+    }
+    if folders.len() == before {
+        return own;
+    }
+    env::join_paths(folders).unwrap_or(own)
 }
 
 /// The program behind a name or a path, looked for in the folders of `path`. `None` when

@@ -23,6 +23,7 @@ mod plan;
 mod queue;
 mod rows;
 mod scroll;
+mod secret;
 mod selection;
 pub mod timeline;
 mod tool;
@@ -32,3 +33,4 @@ mod words;
 pub mod work;
 
 pub use now::stop;
+pub(crate) use turn::quoted;

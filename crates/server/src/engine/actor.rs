@@ -10,6 +10,7 @@ use super::{
     conflict,
     crew::Book,
     invalid,
+    secrets::Outcome,
     session::{Closing, Live, wait},
     setup::Progress,
     timeline::Timeline,
@@ -32,7 +33,7 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 use tokio::{
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
     time::{Instant, sleep_until, timeout},
 };
 
@@ -97,6 +98,8 @@ pub(super) struct Actor {
     pub urgent: Vec<QueuedId>,
     /// Requests by the agent's id.
     pub requests: HashMap<String, Request>,
+    /// Secrets asked for in this turn whose answer no call has read, by the id of their request.
+    pub secrets: HashMap<String, watch::Sender<Option<Outcome>>>,
     pub timeline: Timeline,
     pub crew: Book,
     /// Ordinal of the newest turn.
@@ -192,6 +195,7 @@ impl Actor {
             thread,
             urgent: Vec::new(),
             requests: HashMap::new(),
+            secrets: HashMap::new(),
             open: None,
             live: None,
             closing: None,
@@ -545,6 +549,9 @@ impl Actor {
             return conflict("This request was already answered or is no longer needed.");
         };
         fits(&request.body, &answer)?;
+        if matches!(request.body, RequestBody::Secret { .. }) {
+            return self.answer_secret(&native, answer).await;
+        }
         if let RequestAnswer::ApprovePlan { mode } = &mut answer {
             self.refuse_above_parent(*mode).await?;
             if let Some(live) = &self.live {
@@ -819,6 +826,7 @@ impl Actor {
         app.store.thread_delete(&self.id).await.map_err(internal)?;
         app.auth.mcp_revoke(&self.id);
         app.engine.forget_fork(&self.id);
+        crate::secrets::forget(&app.config, &self.id).await;
         app.engine.forget_refusals(&self.id);
         app.engine.remove(&self.id);
         app.hub.shell(ShellChange::ThreadRemoved {
@@ -863,9 +871,12 @@ fn fits(body: &RequestBody, answer: &RequestAnswer) -> Reply<()> {
     let fits = match (body, answer) {
         (RequestBody::Approval { .. }, RequestAnswer::Allow { .. }) => true,
         (
-            RequestBody::Approval { .. } | RequestBody::Questions { .. },
+            RequestBody::Approval { .. }
+            | RequestBody::Questions { .. }
+            | RequestBody::Secret { .. },
             RequestAnswer::Deny { .. },
         ) => true,
+        (RequestBody::Secret { .. }, RequestAnswer::Secret { .. }) => true,
         (RequestBody::Questions { questions }, RequestAnswer::Answers { answers }) => answers
             .keys()
             .all(|id| questions.iter().any(|question| question.id == *id)),

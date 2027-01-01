@@ -153,6 +153,13 @@ impl App {
         let route = self.router.route.get_untracked();
         let modal = route.is_modal();
         let thread = untrack(|| self.current_thread()).filter(|_| !modal);
+        // Escape in a side conversation stops that one.
+        let side = crate::commands::side_with_focus();
+        let side = side.and_then(|id| self.shell.thread_untracked(&id));
+        let is_busy = side
+            .as_ref()
+            .or(thread.as_ref())
+            .is_some_and(|thread| thread.status.is_busy());
         let panel_open = self
             .panels
             .current
@@ -164,8 +171,7 @@ impl App {
             thread_open: thread.is_some(),
             draft_thread_route: matches!(route, Route::New { .. }),
             // Escape closes what lies over the conversation before it stops the agent.
-            turn_running: thread.is_some_and(|thread| thread.status.is_busy())
-                && !crate::layout::is_covered(),
+            turn_running: !modal && is_busy && !crate::layout::is_covered(),
             usage_page_open: route == Route::Usage,
             modal_open: modal,
             ..crate::commands::focus()
@@ -221,7 +227,10 @@ fn boot() -> App {
     let app = assemble(net);
     app.router.intercept_links();
     crate::panel::browser::follow_links(app);
-    app.commands.listen(move || app.key_context());
+    app.commands.listen(
+        move || app.key_context(),
+        move |stroke, context| crate::actions::under_keys(app, stroke, context),
+    );
     #[cfg(any(debug_assertions, feature = "demo"))]
     if crate::router::ONE_PAGE || app.router.is_demo() && crate::remote::get().is_none() {
         crate::demo::start(app);
@@ -304,6 +313,8 @@ fn Main() -> impl IntoView {
     }
     crate::thread_actions::commands(app);
     crate::panel::browser::follow(app);
+    crate::panel::side::follow(app);
+    crate::fleet::follow(app);
     follow_title(app);
     mark_read(app);
     crate::notify::follow(app);
@@ -315,6 +326,8 @@ fn Main() -> impl IntoView {
         <Show when=move || !welcome.get() fallback=move || view! { <crate::welcome::Welcome on_done=done/> }>
             <crate::layout::Layout/>
         </Show>
+        // The Android app has releases and a button of its own.
+        {crate::phone::get().is_none().then(|| view! { <crate::host::UpdateNotice/> })}
     }
 }
 

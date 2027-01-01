@@ -196,6 +196,8 @@ pub struct PrefsData {
     pub drawer_height: f64,
 
     // Sidebar
+    /// The threads of every machine of the account instead of those of the one on screen.
+    pub all_machines: bool,
     /// Threads under their project instead of one flat list.
     pub folder_mode: bool,
     /// Working threads get a shelf of their own.
@@ -261,6 +263,9 @@ pub struct PrefsData {
     /// A sound when a thread ends or needs something.
     pub notify_sound: bool,
 
+    /// The newer release this device was already told about.
+    pub update_seen: String,
+
     // Usage
     pub usage_metric: UsageMetric,
     pub usage_period: UsagePeriod,
@@ -298,6 +303,7 @@ impl Default for PrefsData {
             panel_width: 540.0,
             shared_panel_width: false,
             drawer_height: 280.0,
+            all_machines: false,
             folder_mode: false,
             working_shelf: true,
             shelves_open: BTreeSet::new(),
@@ -335,6 +341,7 @@ impl Default for PrefsData {
             notify_only_waiting: false,
             notify_in_app: false,
             notify_sound: true,
+            update_seen: String::new(),
             usage_metric: UsageMetric::Limits,
             usage_period: UsagePeriod::Month,
             usage_show_used: false,

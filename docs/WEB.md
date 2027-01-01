@@ -63,7 +63,7 @@ cargo clippy -p rustycrew-web --features demo --target wasm32-unknown-unknown --
 | `layout/` | The frame: sidebar, header, right panel, drawer, F6 areas |
 | `ui/` | Buttons, fields, menus, dialogs, toasts, icons |
 | `thread/`, `composer/`, `new_thread/` | The conversation, the message field, the start screen |
-| `panel/` | The right panel: `diff/`, `files/`, `terminal/`, `git/`, `browser/` (`screen` the picture, `input` mouse and keys, `ask` what pages ask, `pick` elements for the message) |
+| `panel/` | The right panel: `diff/`, `files/`, `terminal/`, `git/`, `browser/` (`screen` the picture, `input` mouse and keys, `ask` what pages ask, `pick` elements for the message), `side` a conversation beside the thread |
 | `sidebar/`, `palette/`, `fuzzy.rs` | The list of threads, the command palette, ranking |
 | `sessions/` | The dialog that lists past sessions of the agents and imports them: `pick` (what is listed and ticked), `bring` (importing), `rows`. `offer` is the line of the sidebar about the past sessions of projects nobody was asked about yet: the answer is `Prefs::sessions_offered` |
 | `t3_import/` | The import of the setup of T3 Code: `pick` (what is compared, proposed and ticked), `rows` (the preview), `row` (Settings > General), `offer` (the welcome and the empty sidebar, once) |
@@ -71,8 +71,9 @@ cargo clippy -p rustycrew-web --features demo --target wasm32-unknown-unknown --
 | `welcome/` | The first visit: agents to set up, projects and recent sessions to bring in. Shown once, on an empty home page. `?demo=1&fresh=1` shows it |
 | `clock.rs`, `highlight.rs`, `notify.rs`, `connection.rs`, `pairing.rs` | Times and dates, code colours, notifications, lost connection, pairing |
 | `connect/` | The pages of a Connect server, shown when it serves the page: setup, sign-in, machines, settings. They have their own addresses (`page.rs`) and calls (`api.rs`) |
+| `fleet/` | The threads of all machines of a Connect account in one list: `mod` (one connection for each other machine, what is remembered of it), `rows` (order, search and the state of a machine), `search` (asking each machine for messages), `view`. `?demo=1&machines=1` shows it with made-up machines |
 | `remote/` | A machine opened through Connect: `line` (the encrypted session on a WebSocket), `link` (calls, files and pairing over it), `vault` (the keys of this browser, in IndexedDB), `switcher` |
-| `phone/` | The Android app around the page, when there is one: `link` (the connection), `switcher` (machines), `share` (what other apps send), `settings` (lock, updates), back, safe areas, clipboard, saving files |
+| `phone/` | The Android or iPhone app around the page, when there is one: `link` (the connection), `switcher` (machines), `share` (what other apps send), `settings` (lock, updates), back, safe areas, clipboard, saving files |
 | `demo/` | The made-up server |
 
 ### From one area to another
@@ -92,6 +93,12 @@ Each area is reached through a few functions, so that none has to know the insid
 | `app.git.of(&target)` | The push, pull, clone or pull request that runs for a thread, if any |
 | `app.ui.show(Overlay::…)` | Opens the palette, a search in files or a git dialog |
 
+A side conversation (`panel/side.rs`) shows a second timeline and message field on the same page. It
+gives them an `App` whose commands are `app.commands.beside()`: what they register with `on` runs only
+while the focus is in the side conversation, and what they do not answer goes to the page. A component
+of a conversation that listens to the whole window asks `app.commands.take(&event)` first, or both
+conversations act.
+
 A git action belongs to its thread and not to the card that started it (`panel/git/work.rs`): it goes
 on when the card closes. Views that depend on the files of a workspace follow
 `panel::workspace_changes`.
@@ -105,7 +112,7 @@ let app = use_app();
 Call `use_app` in the body of a component, not in an event handler, where it panics. `App` is `Copy`:
 move it into as many closures as needed. Every call is a struct of `rustycrew_proto::rpc`.
 
-The address of the machine is `app.address()`. The page's own origin is another one in the Android app.
+The address of the machine is `app.address()`. The page's own origin is another one in the apps.
 
 ```rust
 // Fire it. An error shows as a toast.

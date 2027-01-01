@@ -643,6 +643,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A phone has no room for it on one line. */
+@media (max-width: 639px) {
+  .banner-words {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1rem;
+    white-space: normal;
+  }
+}
 .banner-words strong {
   font-weight: 600;
 }
