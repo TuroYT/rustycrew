@@ -6,6 +6,8 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-02
+
 Not tried yet: the list of all machines in a real browser, with real machines; the app for iPhone and
 iPad on a real device, with a real machine, a camera or Face ID.
 
