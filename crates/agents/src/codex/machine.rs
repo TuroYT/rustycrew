@@ -68,6 +68,7 @@ pub(super) struct Start {
     pub fork: bool,
     /// Address of RustyCrew's MCP server.
     pub mcp: Option<String>,
+    pub tools: Tooling,
 }
 
 /// Codex's words for a permission mode.
@@ -686,12 +687,15 @@ impl Machine {
         if let Some(model) = &self.config.model {
             params["model"] = model.clone().into();
         }
+        let mut config = self.start.tools.codex_config();
         if let Some(url) = &self.start.mcp {
             // The token stays in the environment.
-            params["config"] = json!({
-                format!("mcp_servers.{MCP_NAME}.url"): url,
-                format!("mcp_servers.{MCP_NAME}.bearer_token_env_var"): TOKEN_VAR,
-            });
+            config.insert(format!("mcp_servers.{MCP_NAME}.url"), url.clone().into());
+            let token = format!("mcp_servers.{MCP_NAME}.bearer_token_env_var");
+            config.insert(token, TOKEN_VAR.into());
+        }
+        if !config.is_empty() {
+            params["config"] = config.into();
         }
         let Some(id) = &self.start.resume else {
             params["serviceName"] = MCP_NAME.into();

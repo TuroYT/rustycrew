@@ -3,9 +3,10 @@
 //! file names, dates and the head of a few files, within a fixed time and count.
 
 use super::{Reply, paths};
-use crate::{Shared, util::internal};
+use crate::{Shared, catalog, util::internal};
+use rustycrew_agents::{Launch, history::Source};
 use rustycrew_platform::path::canonicalize;
-use rustycrew_proto::{Millis, RepoCandidate};
+use rustycrew_proto::{Driver, Millis, RepoCandidate};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
@@ -42,10 +43,16 @@ pub async fn scan(app: &Shared) -> Reply<Vec<RepoCandidate>> {
     for project in app.store.projects().await.map_err(internal)? {
         known.insert(canonicalize(&project.path).unwrap_or_else(|_| PathBuf::from(project.path)));
     }
+    // Those of other accounts are in folders of their own.
+    let settings = app.store.settings().await.map_err(internal)?;
+    let accounts: Vec<Launch> = catalog::described(&settings)
+        .into_iter()
+        .map(|(_, launch)| launch)
+        .collect();
     let own = [app.config.home.clone(), app.config.worktrees()];
     tokio::task::spawn_blocking(move || {
         let clock = Clock::start(TIME_LIMIT);
-        find(&home, &known, &own, &clock)
+        find(&home, &accounts, &known, &own, &clock)
     })
     .await
     .map_err(internal)
@@ -77,13 +84,31 @@ struct Seen {
 
 fn find(
     home: &Path,
+    accounts: &[Launch],
     known: &HashSet<PathBuf>,
     own: &[PathBuf],
     clock: &Clock,
 ) -> Vec<RepoCandidate> {
     let mut seen: BTreeMap<PathBuf, Seen> = BTreeMap::new();
-    claude_sessions(&home.join(".claude/projects"), &mut seen, clock);
-    codex_sessions(&home.join(".codex/sessions"), &mut seen, clock);
+    let usual = [
+        (Driver::Claude, home.join(".claude")),
+        (Driver::Codex, home.join(".codex")),
+    ];
+    let named = accounts
+        .iter()
+        .filter_map(|launch| Some((launch.driver, Source::of(launch)?.root().to_owned())));
+    let mut folders: Vec<(Driver, PathBuf)> = Vec::new();
+    for folder in usual.into_iter().chain(named) {
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    for (driver, folder) in folders {
+        match driver {
+            Driver::Claude => claude_sessions(&folder.join("projects"), &mut seen, clock),
+            _ => codex_sessions(&folder.join("sessions"), &mut seen, clock),
+        }
+    }
     for folder in CODE_FOLDERS {
         children(&home.join(folder), &mut seen, clock);
     }
@@ -298,7 +323,7 @@ mod tests {
         let pipe = home.join("git/app/.git/config");
         let made = std::process::Command::new("mkfifo").arg(&pipe).status();
         assert!(made.unwrap().success());
-        let found = find(&home, &HashSet::new(), &[], &quick());
+        let found = find(&home, &[], &HashSet::new(), &[], &quick());
         assert_eq!((names(&found), &found[0].git_remote), (vec!["app"], &None));
     }
 
@@ -321,7 +346,7 @@ mod tests {
         repo(&home.join("git/tool"), None);
         fs::create_dir_all(home.join("git/not-a-repo")).unwrap();
         repo(&home.join("git/.hidden"), None);
-        let found = find(&home, &HashSet::new(), &[], &quick());
+        let found = find(&home, &[], &HashSet::new(), &[], &quick());
         assert_eq!(names(&found).len(), 2);
         let app = found.iter().find(|found| found.name == "app").unwrap();
         assert_eq!(
@@ -343,10 +368,19 @@ mod tests {
         repo(&home.join("git/data"), None);
         let known = HashSet::from([home.join("git/mine")]);
         let own = [home.join("git/data")];
-        let found = find(&home, &known, &own, &quick());
+        let found = find(&home, &[], &known, &own, &quick());
         assert_eq!(names(&found), ["other"]);
         // Out of time before the first folder: nothing is read, nothing fails.
-        assert!(find(&home, &HashSet::new(), &[], &Clock::start(Duration::ZERO)).is_empty());
+        assert!(
+            find(
+                &home,
+                &[],
+                &HashSet::new(),
+                &[],
+                &Clock::start(Duration::ZERO)
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -378,7 +412,7 @@ mod tests {
         fs::create_dir_all(&plain).unwrap();
         let plain_line = format!("{{\"cwd\":{}}}\n", serde_json::json!(plain));
         fs::write(codex.join("rollout-3.jsonl"), plain_line).unwrap();
-        let found = find(&home, &HashSet::new(), &[], &quick());
+        let found = find(&home, &[], &HashSet::new(), &[], &quick());
         assert_eq!(names(&found), ["thing"]);
         assert_eq!(found[0].sessions, 3);
         assert!(found[0].last_active.is_some());
@@ -415,11 +449,11 @@ mod tests {
         fs::create_dir_all(&claude).unwrap();
         fs::write(claude.join("a.jsonl"), "{\"cwd\":\"relative/dir\"}\n").unwrap();
         fs::write(claude.join("b.jsonl"), "{\"cwd\":\"/\"}\n").unwrap();
-        assert!(find(&home, &HashSet::new(), &[], &quick()).is_empty());
+        assert!(find(&home, &[], &HashSet::new(), &[], &quick()).is_empty());
         for index in 0..MAX_RESULTS + 5 {
             repo(&home.join(format!("git/r{index:03}")), None);
         }
-        let found = find(&home, &HashSet::new(), &[], &quick());
+        let found = find(&home, &[], &HashSet::new(), &[], &quick());
         assert_eq!(found.len(), MAX_RESULTS);
     }
 

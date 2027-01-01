@@ -4,9 +4,10 @@
 use super::{Reply, paths, workspace};
 use crate::api::existing_project;
 use crate::{
-    Shared,
+    Shared, catalog,
     util::{first_chars, internal},
 };
+use rustycrew_agents::{Launch, history::Source};
 use rustycrew_platform::path::canonicalize;
 use rustycrew_proto::{AgentId, Driver, Skill, SkillSource, rpc::SkillsList};
 use std::collections::HashSet;
@@ -41,8 +42,14 @@ impl Family {
         }
     }
 
-    /// Folders in the order that decides which skill wins when two share a name.
-    fn folders(self, home: &Path, project: &Path) -> Vec<(PathBuf, SkillSource)> {
+    /// Folders in the order that decides which skill wins when two share a name. `account` is
+    /// the folder of a Claude Code or Codex account, which may not be the usual one.
+    fn folders(
+        self,
+        home: &Path,
+        account: Option<&Path>,
+        project: Option<&Path>,
+    ) -> Vec<(PathBuf, SkillSource)> {
         let (own, shared): (&[&str], &[&str]) = match self {
             Self::Claude => (&[".claude/skills"], &[]),
             Self::Codex => (&[".codex/skills"], &[".agents/skills"]),
@@ -53,10 +60,18 @@ impl Family {
             Self::Gemini => (&[".gemini/skills"], &[".agents/skills"]),
         };
         let mut folders = Vec::new();
-        for relative in own.iter().chain(shared) {
-            folders.push((project.join(relative), SkillSource::Project));
+        if let Some(project) = project {
+            let all = own.iter().chain(shared);
+            folders.extend(all.map(|relative| (project.join(relative), SkillSource::Project)));
         }
-        for relative in own.iter().chain(shared) {
+        match account {
+            Some(account) => folders.push((account.join("skills"), SkillSource::Personal)),
+            None => folders.extend(
+                own.iter()
+                    .map(|relative| (home.join(relative), SkillSource::Personal)),
+            ),
+        }
+        for relative in shared {
             folders.push((home.join(relative), SkillSource::Personal));
         }
         if self == Self::OpenCode {
@@ -64,7 +79,8 @@ impl Family {
             folders.push((home.join(".config/opencode/skills"), SkillSource::Personal));
         }
         if self == Self::Codex {
-            folders.push((home.join(".codex/skills/.system"), SkillSource::System));
+            let account = account.map_or_else(|| home.join(".codex"), Path::to_owned);
+            folders.push((account.join("skills/.system"), SkillSource::System));
         }
         folders
     }
@@ -74,19 +90,17 @@ pub async fn list(app: &Shared, call: SkillsList) -> Reply<Vec<Skill>> {
     let project = existing_project(app, &call.project_id).await?;
     let root = workspace::canonical_folder(&project.path).await?;
     let home = paths::home()?;
-    let agents: Vec<(AgentId, Driver)> = app
-        .catalog
-        .list()
-        .into_iter()
-        .filter(|info| call.agent.as_ref().is_none_or(|wanted| *wanted == info.id))
-        .map(|info| (info.id, info.driver))
-        .collect();
+    let settings = app.store.settings().await.map_err(internal)?;
+    let mut agents = catalog::described(&settings);
+    agents.retain(|(id, _)| call.agent.as_ref().is_none_or(|wanted| wanted == id));
     tokio::task::spawn_blocking(move || {
         let mut found = Vec::new();
-        for (agent, driver) in agents {
-            if let Some(family) = Family::of(agent.as_str(), driver) {
-                found.extend(for_agent(&agent, family, &home, &root));
-            }
+        for (agent, launch) in agents {
+            let off = settings
+                .agents
+                .get(&agent)
+                .map_or(&[][..], |entry| &entry.skills_off);
+            found.extend(in_use(&agent, &launch, off, &home, &root));
         }
         found
     })
@@ -94,11 +108,58 @@ pub async fn list(app: &Shared, call: SkillsList) -> Reply<Vec<Skill>> {
     .map_err(internal)
 }
 
-fn for_agent(agent: &AgentId, family: Family, home: &Path, project: &Path) -> Vec<Skill> {
+/// The skills that the agent uses, without those that it starts without.
+fn in_use(
+    agent: &AgentId,
+    launch: &Launch,
+    off: &[String],
+    home: &Path,
+    project: &Path,
+) -> Vec<Skill> {
+    let mut skills = of_entry(agent, launch, home, Some(project));
+    skills.retain(|skill| !key(launch.driver, skill).is_some_and(|key| off.contains(&key)));
+    skills
+}
+
+/// How the agent calls a skill when it is told to start without it. `None` when it cannot be told.
+pub(super) fn key(driver: Driver, skill: &Skill) -> Option<String> {
+    match driver {
+        Driver::Codex => Some(skill.name.clone()),
+        // By its folder, whatever the file says.
+        Driver::Claude => {
+            let folder = Path::new(skill.path.as_deref()?).parent()?;
+            Some(folder.file_name()?.to_str()?.to_owned())
+        }
+        Driver::Acp | Driver::Unknown => None,
+    }
+}
+
+/// The skills of an entry of the settings, from the folder of its own account.
+pub(super) fn of_entry(
+    agent: &AgentId,
+    launch: &Launch,
+    home: &Path,
+    project: Option<&Path>,
+) -> Vec<Skill> {
+    let Some(family) = Family::of(agent.as_str(), launch.driver) else {
+        return Vec::new();
+    };
+    let account = Source::of(launch);
+    let account = account.as_ref().map(Source::root);
+    for_agent(agent, family, home, account, project)
+}
+
+fn for_agent(
+    agent: &AgentId,
+    family: Family,
+    home: &Path,
+    account: Option<&Path>,
+    project: Option<&Path>,
+) -> Vec<Skill> {
     let mut seen = HashSet::new();
     let mut skills = Vec::new();
-    for (folder, source) in family.folders(home, project) {
-        let inside = (source == SkillSource::Project).then_some(project);
+    for (folder, source) in family.folders(home, account, project) {
+        let inside = project.filter(|_| source == SkillSource::Project);
         for mut skill in scan(&folder, source, inside) {
             if seen.insert(skill.name.to_lowercase()) {
                 skill.agent = agent.clone();
@@ -338,7 +399,13 @@ mod tests {
             "---\nname: plan\n---\n",
         );
         let project = canonicalize(&project).unwrap();
-        let claude = for_agent(&"claude".into(), Family::Claude, &home, &project);
+        let claude = for_agent(
+            &"claude".into(),
+            Family::Claude,
+            &home,
+            None,
+            Some(&project),
+        );
         let seen: Vec<_> = claude
             .iter()
             .map(|skill| (skill.name.as_str(), skill.source, skill.agent.as_str()))
@@ -350,9 +417,36 @@ mod tests {
                 ("notes", SkillSource::Personal, "claude")
             ]
         );
-        let codex = for_agent(&"codex".into(), Family::Codex, &home, &project);
+        let codex = for_agent(&"codex".into(), Family::Codex, &home, None, Some(&project));
         assert_eq!(codex.len(), 1);
         assert_eq!(codex[0].source, SkillSource::System);
+    }
+
+    #[test]
+    fn a_second_account_has_the_skills_of_its_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let named = |name: &str| format!("---\nname: {name}\n---\n");
+        skill(&path("home/.claude/skills"), "first", &named("first"));
+        skill(&path("work/skills"), "second", &named("second"));
+        skill(&path("work/skills/.system"), "shipped", &named("shipped"));
+        std::fs::create_dir_all(path("project")).unwrap();
+        let project = canonicalize(path("project")).unwrap();
+        let names = |driver, variable: &str| {
+            let work = path("work").to_str().unwrap().to_owned();
+            let launch = Launch {
+                driver,
+                command: "agent".into(),
+                args: Vec::new(),
+                env: [(variable.to_owned(), work)].into(),
+            };
+            let found = of_entry(&"work".into(), &launch, &path("home"), Some(&project));
+            let names: Vec<_> = found.into_iter().map(|skill| skill.name).collect();
+            names
+        };
+        assert_eq!(names(Driver::Claude, "CLAUDE_CONFIG_DIR"), ["second"]);
+        assert_eq!(names(Driver::Codex, "CODEX_HOME"), ["second", "shipped"]);
+        assert!(names(Driver::Acp, "CODEX_HOME").is_empty());
     }
 
     #[test]

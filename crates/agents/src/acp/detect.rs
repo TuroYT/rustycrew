@@ -8,7 +8,7 @@ use super::{
     workspace::Root,
 };
 use crate::{
-    Launch,
+    Launch, Tooling,
     probe::{Probe, unavailable},
     process::{Output, Process, program_name},
     rpc::Peer,
@@ -37,6 +37,7 @@ pub(crate) async fn detect(launch: &Launch, folder: &Path, found: &mut Probe) {
         resume: None,
         fork: false,
         mcp: None,
+        tools: Tooling::default(),
         wanted: Wanted::default(),
         mode: PermissionMode::default(),
     };

@@ -218,6 +218,13 @@ entries! {
         ("Open changes panels proactively", "Ouvrir les panneaux de changements d’office"),
         ("Open the changes or the pull request when a turn made some.", "Ouvre les changements ou la pull request quand un tour en a produit.");
 
+    MCP_SERVERS = Tools, "mcp-servers",
+        ("MCP servers", "Serveurs MCP"),
+        ("Programs and sites that give agents more tools. RustyCrew passes them to each agent when it starts, from the next message on, and leaves the agents’ own files alone.", "Programmes et sites qui donnent plus d’outils aux agents. RustyCrew les passe à chaque agent à son démarrage, dès le prochain message, sans toucher aux fichiers des agents.");
+    TOOLS_OF_AGENT = Tools, "tools-of-agent",
+        ("Provider and project", "Fournisseur et projet"),
+        ("Shows the MCP servers and skills that this provider has there. One that you turn off is left out of the threads of RustyCrew, and stays on in your terminal.", "Montre les serveurs MCP et les compétences que ce fournisseur y trouve. Ce que vous désactivez n’est plus donné aux fils de RustyCrew, et reste actif dans votre terminal.");
+
     AUTO_SETTLE = Threads, "auto-settle",
         ("Settle idle threads after", "Classer les fils inactifs après"),
         ("A settled thread leaves the list of active threads and comes back with its next message. 0 turns it off.", "Un fil classé quitte la liste des fils actifs et revient à son prochain message. 0 désactive.");

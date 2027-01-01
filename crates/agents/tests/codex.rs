@@ -870,6 +870,24 @@ async fn permissions_that_are_not_the_ones_asked_for_are_reported() {
 }
 
 #[tokio::test]
+async fn servers_and_skills_of_the_settings_reach_codex() {
+    let world = World::new();
+    let mut spec = spec(&world);
+    spec.tools = tooling();
+    let mut client = Client::start(spec).await;
+    let status = client.say("status").await;
+    for part in [
+        r#"mcp_servers.docs.command="npx""#,
+        r#"mcp_servers.docs.args=["-y","a b"]"#,
+        r#"mcp_servers.web.url="https://x/?k=s3cret""#,
+        "mcp_servers.old.enabled=false",
+        r#"skills.config=[{"enabled":false,"name":"review"}]"#,
+    ] {
+        assert!(status.contains(part), "{part} in {status}");
+    }
+}
+
+#[tokio::test]
 async fn images_and_the_mcp_server_reach_codex() {
     let world = World::new();
     let mut spec = spec(&world);

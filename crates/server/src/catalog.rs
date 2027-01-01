@@ -329,6 +329,22 @@ pub fn is_built_in(id: &str) -> bool {
     BUILT_IN.iter().any(|agent| agent.id == id)
 }
 
+/// Every agent of these settings with the way it starts, also those that are turned off or
+/// not set up.
+pub(crate) fn described(settings: &Settings) -> Vec<(AgentId, Launch)> {
+    let all = definitions(settings).into_iter();
+    all.map(|one| {
+        let launch = Launch {
+            driver: one.driver,
+            command: one.command,
+            args: one.args,
+            env: one.env,
+        };
+        (one.id, launch)
+    })
+    .collect()
+}
+
 /// Whether these settings are enough to start the agent.
 pub fn can_start(id: &AgentId, settings: &Settings) -> bool {
     launch(id, settings).is_some()

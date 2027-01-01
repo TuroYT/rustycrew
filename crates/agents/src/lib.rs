@@ -19,11 +19,13 @@ pub mod probe;
 mod process;
 pub mod rpc;
 mod text;
+mod tooling;
 pub use claude::output_file;
 pub use orphans::{end_orphans, mark};
 use rustycrew_proto::*;
 use std::{collections::BTreeMap, path::PathBuf};
 use tokio::sync::mpsc;
+pub use tooling::{Reach, ServerSpec, Tooling};
 
 /// Milliseconds since the Unix epoch.
 pub(crate) fn now() -> Millis {
@@ -68,6 +70,7 @@ pub struct SessionSpec {
     pub mcp: Option<McpEndpoint>,
     /// Ignored by the other agents.
     pub extras: ClaudeExtras,
+    pub tools: Tooling,
 }
 
 /// What the settings of a Claude Code entry turn on each time it starts.

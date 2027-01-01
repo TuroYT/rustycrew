@@ -80,6 +80,8 @@ struct Options {
     resume: Option<String>,
     fork: bool,
     ultracode: bool,
+    /// The MCP servers of the client besides its own, and what it turned off.
+    tools: String,
 }
 
 impl Options {
@@ -89,18 +91,63 @@ impl Options {
             args.get(at + 1).cloned()
         };
         let has = |name: &str| args.iter().any(|arg| arg == name);
+        let json = |name: &str| {
+            let text = value(name);
+            text.and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .unwrap_or_default()
+        };
+        let settings = json("--settings");
         Self {
+            tools: tools(&json("--mcp-config")["mcpServers"], &settings),
             model: value("--model"),
             effort: value("--effort"),
             mode: value("--permission-mode").unwrap_or_else(|| "default".to_owned()),
             bypass_allowed: has("--allow-dangerously-skip-permissions"),
             resume: value("--resume"),
             fork: has("--fork-session"),
-            ultracode: value("--settings")
-                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-                .is_some_and(|settings| settings["ultracode"] == true),
+            ultracode: settings["ultracode"] == true,
         }
     }
+}
+
+/// Empty when there is nothing to tell, so that it shows only in the tests about it. Values
+/// are read from the variables that stand for them, as Claude Code does.
+fn tools(servers: &Value, settings: &Value) -> String {
+    let real = |value: &Value| {
+        let text = value.as_str().unwrap_or_default();
+        let name = text
+            .strip_prefix("${")
+            .and_then(|text| text.strip_suffix('}'));
+        name.and_then(|name| std::env::var(name).ok())
+            .unwrap_or_else(|| format!("?{text}"))
+    };
+    let mut told = String::new();
+    for (name, server) in servers.as_object().into_iter().flatten() {
+        if name != "rustycrew" {
+            let start = match server["type"].as_str() {
+                Some("http") => &server["url"],
+                _ => &server["command"],
+            };
+            let args = server["args"].as_array().into_iter().flatten();
+            let words: Vec<String> = std::iter::once(start).chain(args).map(real).collect();
+            told.push_str(&format!(" {name}=[{}]", words.join(" ")));
+        }
+    }
+    for denied in settings["deniedMcpServers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let name = denied["serverName"].as_str().unwrap_or_default();
+        told.push_str(&format!(" without={name}"));
+    }
+    for (name, state) in settings["skillOverrides"].as_object().into_iter().flatten() {
+        told.push_str(&format!(
+            " skill-{}={name}",
+            state.as_str().unwrap_or_default()
+        ));
+    }
+    told
 }
 
 /// What a session that names a thread by default answers: `$RUSTYCREW_FAKE_TITLE`. Without
@@ -756,11 +803,12 @@ impl Stage for Claude {
 
     fn status(&self) -> String {
         format!(
-            "model={} effort={} mode={} turn={}",
+            "model={} effort={} mode={} turn={}{}",
             self.options.model.as_deref().unwrap_or("default"),
             self.options.effort.as_deref().unwrap_or("default"),
             self.options.mode,
             self.session.prompts.len(),
+            self.options.tools,
         )
     }
 

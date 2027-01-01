@@ -65,6 +65,7 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
         resume: spec.resume.clone(),
         fork: spec.fork,
         mcp: spec.mcp.as_ref().map(|mcp| mcp.url.clone()),
+        tools: spec.tools.clone(),
     };
     let (commands, inbox) = mpsc::channel(256);
     let (outlet, events) = mpsc::channel(1024);

@@ -52,6 +52,20 @@ async fn greets_and_answers() {
 }
 
 #[tokio::test]
+async fn servers_and_skills_of_the_settings_reach_claude_code() {
+    let world = World::new();
+    let mut spec = spec(&world);
+    spec.tools = tooling();
+    let mut client = Client::start(spec).await;
+    let status = client.say("status").await;
+    assert!(
+        status
+            .ends_with(" docs=[npx -y a b] web=[https://x/?k=s3cret] without=old skill-off=review"),
+        "{status}"
+    );
+}
+
+#[tokio::test]
 async fn usage_is_per_turn() {
     let world = World::new();
     let mut spec = spec(&world);

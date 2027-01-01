@@ -1,6 +1,9 @@
 //! One function per [`Call`], grouped by subject.
 
+mod accounts;
 mod addresses;
+mod agent_setup;
+mod agent_tools;
 mod browse;
 pub(crate) mod drafts;
 mod editors;
@@ -9,6 +12,7 @@ mod git;
 mod gitwork;
 mod grep;
 mod import;
+mod mcp_servers;
 pub mod operations;
 pub mod paths;
 pub(crate) mod projects;
@@ -256,6 +260,9 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::ImportFind(_) => done(Ok(import::find(app, client, device))),
         Call::ImportPreview(call) => done(import::preview(app, client, device, call).await),
         Call::ImportApply(call) => done(import::apply(app, client, device, call).await),
+        Call::AgentSetupGet(call) => done(agent_setup::get(app, client, &call.agent).await),
+        Call::AgentToolsGet(call) => done(agent_tools::get(app, call).await),
+        Call::AgentSetupRun(call) => done(agent_setup::run(app, client, call).await),
         Call::AgentsRefresh(_) => done(Ok(app.catalog.refresh(app).await)),
         Call::UsageGet(call) => done(settings::usage(app, call).await),
         Call::UsageResets(call) => done(crate::resets::list(app, &call.agent).await),

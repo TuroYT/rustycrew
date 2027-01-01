@@ -79,6 +79,7 @@ sections! {
         Diffs = "diffs", ("Diffs & pull requests", "Diffs et pull requests");
         Keybindings = "keybindings", ("Keybindings", "Raccourcis clavier");
         Providers = "providers", ("Providers", "Fournisseurs");
+        Tools = "tools", ("MCP & skills", "MCP et compétences");
         Threads = "threads", ("Threads", "Fils");
         ScheduledTasks = "scheduled-tasks", ("Scheduled tasks", "Tâches planifiées");
         Projects = "projects", ("Projects", "Projets");

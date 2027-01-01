@@ -93,6 +93,10 @@ fn sample(call: &str, thread: &Thread, project: &Project) -> Value {
         "TerminalOpen" => json!({
             "project_id": p, "thread_id": null, "cols": 80, "rows": 24, "command": "touch hacked",
         }),
+        "AgentToolsGet" => json!({ "agent": "claude", "project_id": p }),
+        "AgentSetupRun" => json!({
+            "agent": "claude", "action": "sign_in", "project_id": p, "cols": 80, "rows": 24,
+        }),
         "TerminalInput" => json!({ "id": "x", "data": "" }),
         "TerminalResize" => json!({ "id": "x", "cols": 80, "rows": 24 }),
         "ScheduleSave" => json!({

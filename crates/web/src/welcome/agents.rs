@@ -2,12 +2,13 @@
 
 use crate::app::use_app;
 use crate::settings::save::change_settings;
+use crate::settings::setup::{StepButton, steps};
 use crate::ui::{AgentLogo, Button, Glyph, Icon, Kind, Size, copy};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_i18n::{common, t, tf};
 use rustycrew_proto::rpc::AgentsRefresh;
-use rustycrew_proto::{AgentId, AgentInfo, AgentStatus};
+use rustycrew_proto::{AgentId, AgentInfo, AgentStatus, SetupAction};
 
 pub(super) fn is_ready(agent: &AgentInfo) -> bool {
     agent.status == AgentStatus::Ready
@@ -203,6 +204,7 @@ fn AgentRow(id: AgentId, refresh: Callback<()>, checking: RwSignal<bool>) -> imp
                         Piece::Words(words) => view! { <span>{words}</span> }.into_any(),
                         Piece::Command(command) => view! { <Command command/> }.into_any(),
                     }).collect_view()}</p>
+                    <SetupSteps agent/>
                     <Button
                         size=Size::Xs icon=Icon::RefreshCw busy=checking
                         on:click=move |_| refresh.run(())
@@ -213,6 +215,33 @@ fn AgentRow(id: AgentId, refresh: Callback<()>, checking: RwSignal<bool>) -> imp
             </Show>
         </li>
     }
+}
+
+/// Buttons for what the server can do by itself, each with the command it runs.
+#[component]
+fn SetupSteps(agent: Memo<Option<AgentInfo>>) -> impl IntoView {
+    let setup = steps(use_app(), agent);
+    let busy = RwSignal::new(false);
+    let buttons = move || {
+        let id = agent.with_untracked(|agent| agent.as_ref().map(|agent| agent.id.clone()))?;
+        let steps = setup.get()?.steps.into_iter();
+        let buttons = steps.filter_map(|step| {
+            let label = match step.action {
+                SetupAction::Install => t!("Install", "Installer"),
+                SetupAction::SignIn => t!("Sign in", "Se connecter"),
+                SetupAction::Update | SetupAction::Unknown => return None,
+            };
+            let (agent, action) = (id.clone(), step.action);
+            Some(view! {
+                <div class="setup-step">
+                    <StepButton agent action label busy/>
+                    <code class="setup-command" dir="ltr">{step.command}</code>
+                </div>
+            })
+        });
+        Some(buttons.collect_view())
+    };
+    view! { {buttons} }
 }
 
 /// A command to run in a terminal of the machine that runs RustyCrew.

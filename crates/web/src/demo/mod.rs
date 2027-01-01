@@ -572,6 +572,21 @@ impl Demo {
                 });
                 ok(settings)
             }
+            Call::AgentToolsGet(call) => ok(data::agent_tools(call.agent.as_str())),
+            Call::AgentSetupGet(call) => ok(data::agent_setup(call.agent.as_str())),
+            Call::AgentSetupRun(call) => {
+                let setup = data::agent_setup(call.agent.as_str());
+                let step = setup
+                    .step(call.action)
+                    .ok_or_else(|| conflict("This cannot be done for the agent now."))?;
+                let id = self.unique("term");
+                let project = call.project_id.as_str();
+                let terminal = data::terminal(now, &id, project, &step.command);
+                self.shell(ShellChange::Terminal {
+                    terminal: terminal.clone(),
+                });
+                ok(terminal)
+            }
             Call::AgentsRefresh(_) => ok(self.app.shell.agents.get_untracked()),
             Call::UsageGet(call) => ok(data::usage(now, call.utc_offset_minutes, call.bucket)),
             Call::UsageResets(call) => ok(data::resets(now, call.agent.as_str())),

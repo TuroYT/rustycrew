@@ -821,6 +821,17 @@
   background: var(--code-background);
   overflow-wrap: anywhere;
 }
+.setup-command {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.setup-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
 .agent-remove {
   display: flex;
 }

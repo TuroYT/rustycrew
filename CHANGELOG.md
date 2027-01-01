@@ -6,6 +6,20 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Add provider** can add a second account of Claude Code or Codex. Each account has a folder of its own
+  for its sign-in, its settings and its skills.
+- The page of a provider installs the agent, signs in to it and updates it, in a terminal that you see.
+- **Settings > MCP & skills**: MCP servers that every agent gets, and the servers and skills of Claude Code
+  and Codex, each of which can be turned off for RustyCrew. The agents' own files are not changed.
+
+### Fixed
+
+- The list of skills and the past sessions of a second account are read from the folder of that account.
+- Agents that their installer put in `~/.local/bin` or `~/.opencode/bin` are found when the server was
+  started with a shorter `PATH`.
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

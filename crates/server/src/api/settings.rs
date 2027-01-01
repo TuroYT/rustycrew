@@ -1,6 +1,6 @@
 //! Settings, usage and the list of devices.
 
-use super::{Reply, invalid, paths};
+use super::{Reply, accounts, invalid, mcp_servers, paths};
 use crate::{Shared, util::internal};
 use rustycrew_proto::{rpc::*, *};
 use tokio::sync::Mutex;
@@ -31,7 +31,9 @@ pub async fn save(app: &Shared, device: &Device, changes: &SettingsPatch) -> Rep
     let seen = stored.for_client(device.access);
     let mut settings = changes.apply(&seen)?.keep_hidden(&stored);
     settings.migrate_keybindings();
+    let folders = accounts::settle(&mut settings, &stored)?;
     validate(app, &settings)?;
+    accounts::create(&folders)?;
     app.store.settings_save(&settings).await.map_err(internal)?;
     if settings.auto_resume != stored.auto_resume {
         app.engine.ring_alarm();
@@ -66,6 +68,7 @@ fn validate(app: &Shared, settings: &Settings) -> Reply<()> {
     }
     check_dictation(&settings.dictation)?;
     check_agents(settings)?;
+    mcp_servers::check(settings)?;
     check_keybindings(settings)?;
     check_known_agent(
         app,
@@ -172,6 +175,7 @@ pub(crate) fn check_agent(name: &str, agent: &AgentSettings) -> Reply<()> {
             "The agent {name} has too many arguments, variables or models."
         )));
     }
+    mcp_servers::check_off(name, agent)?;
     for (key, value) in &agent.env {
         let valid = key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
             && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');

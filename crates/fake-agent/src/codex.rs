@@ -1334,15 +1334,24 @@ fn mcp_summary(config: &Value) -> Result<String, (i64, String)> {
     let variable = config
         .get("mcp_servers.rustycrew.bearer_token_env_var")
         .and_then(Value::as_str);
+    // What the settings add or turn off, as it came.
+    let others: String = config
+        .iter()
+        .filter(|(key, _)| !key.starts_with("mcp_servers.rustycrew."))
+        .map(|(key, value)| format!(" {key}={value}"))
+        .collect();
     let Some(url) = url else {
-        return wrong("mcp_servers.rustycrew.url is missing");
+        return match others.is_empty() {
+            true => wrong("mcp_servers.rustycrew.url is missing"),
+            false => Ok(format!("none{others}")),
+        };
     };
     let present = variable
         .and_then(std::env::var_os)
         .is_some_and(|value| !value.is_empty());
     let named = variable == Some("RUSTYCREW_MCP_TOKEN");
     Ok(format!(
-        "{url} token={}",
+        "{url} token={}{others}",
         if named && present { "yes" } else { "no" }
     ))
 }
@@ -1427,5 +1436,8 @@ mod tests {
         assert!(mcp_summary(&json!({})).is_err());
         let named = json!({ "mcp_servers.rustycrew.url": "http://x" });
         assert_eq!(mcp_summary(&named), Ok("http://x token=no".to_owned()));
+        let others = json!({ "mcp_servers.docs.command": "npx" });
+        let told = r#"none mcp_servers.docs.command="npx""#;
+        assert_eq!(mcp_summary(&others), Ok(told.to_owned()));
     }
 }

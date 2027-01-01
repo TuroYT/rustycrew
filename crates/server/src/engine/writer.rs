@@ -185,6 +185,7 @@ async fn write(
         mcp: None,
         // A short text needs neither a browser nor scripts.
         extras: ClaudeExtras::default(),
+        tools: Default::default(),
     };
     let mut session = rustycrew_agents::start(spec).await.map_err(failed)?;
     let answer = timeout(TIME_LIMIT, ask(&mut session, prompt.to_owned())).await;

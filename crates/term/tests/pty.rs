@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rustycrew_platform::program::Program;
 use rustycrew_term::{Attachment, RETAINED_BYTES, TermError, TermEvent, TermSpec, Terminal};
 use tokio::{sync::broadcast::error::RecvError, time::timeout};
 
@@ -43,6 +44,34 @@ fn open_with_history_off(command: &str) -> Terminal {
             .expect("type");
     }
     terminal
+}
+
+#[tokio::test]
+async fn one_program_runs_with_its_arguments_as_they_are() {
+    let program = Program {
+        path: "/bin/sh".into(),
+        args: ["-c", "printf '[%s]' \"$@\" \"$ACCOUNT\"; exit 3", "sh"]
+            .into_iter()
+            .chain(["a b", "$(touch hacked); é", ""])
+            .map(Into::into)
+            .collect(),
+    };
+    let mut spec = spec("echo never typed");
+    let folder = tempfile::tempdir().expect("a folder");
+    spec.cwd = folder.path().to_owned();
+    spec.env.insert("ACCOUNT".into(), "x'; exit 9 #".into());
+    let terminal = Terminal::run(spec, program).expect("run the program");
+    let (text, code) = run_to_exit(&terminal).await;
+    assert_eq!(code, 3);
+    assert_eq!(text, "[a b][$(touch hacked); é][][x'; exit 9 #]");
+    assert!(!folder.path().join("hacked").exists());
+
+    let missing = Program {
+        path: "/nonexistent/claude".into(),
+        args: Vec::new(),
+    };
+    let error = Terminal::run(self::spec(""), missing).err();
+    assert!(matches!(error, Some(TermError::Spawn(text)) if text.contains("/nonexistent/claude")));
 }
 
 /// Everything the terminal printed, read from a fresh attachment until the shell exits.

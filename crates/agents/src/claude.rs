@@ -25,7 +25,7 @@ use crate::{
 };
 use extras::Browser;
 use machine::{Config, Machine};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::time::Duration;
 use tokio::time::{Instant, sleep_until};
 
@@ -63,7 +63,7 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
         machine.ask_settings_at_start();
     }
     machine.expect_browser(Browser::expected(spec.extras, &spec.launch.args).await);
-    for obstacle in extras::obstacles(spec.extras, &spec.launch.args) {
+    for obstacle in extras::obstacles(spec.extras, &spec.tools, &spec.launch.args) {
         machine.warn(obstacle);
     }
     let (commands, inbox) = mpsc::channel(256);
@@ -209,9 +209,12 @@ fn launch(
     let root = rustix::process::geteuid().is_root();
     #[cfg(windows)]
     name_git_bash(&mut launch);
-    let mut args = arguments(config, resume, fork, spec.mcp.as_ref(), root);
+    let (servers, values) = spec.tools.claude_servers();
+    launch.env.extend(values);
+    let mut args = arguments(config, resume, fork, spec.mcp.as_ref(), servers, root);
     let mut settings = config.settings();
     extras::apply(spec.extras, &mut launch, &mut args, &mut settings);
+    extras::leave_out(&spec.tools, &mut launch, &mut settings);
     if !settings.is_empty() && !has_settings(&spec.launch.args) {
         args.extend(["--settings".to_owned(), Value::Object(settings).to_string()]);
     }
@@ -241,6 +244,7 @@ fn arguments(
     resume: Option<&str>,
     fork: bool,
     mcp: Option<&McpEndpoint>,
+    mut servers: Map<String, Value>,
     root: bool,
 ) -> Vec<String> {
     let mut args: Vec<String> = [
@@ -272,11 +276,15 @@ fn arguments(
     }
     if let Some(mcp) = mcp {
         // Other users can read command lines: the token itself stays in the environment.
-        let config = json!({ "mcpServers": { "rustycrew": {
+        let own = json!({
             "type": "http",
             "url": mcp.url,
             "headers": { "Authorization": format!("Bearer ${{{TOKEN_VAR}}}") },
-        }}});
+        });
+        servers.insert("rustycrew".to_owned(), own);
+    }
+    if !servers.is_empty() {
+        let config = json!({ "mcpServers": servers });
         option("--mcp-config", &config.to_string());
     }
     if let Some(id) = resume {
@@ -310,7 +318,7 @@ mod tests {
             bearer: "secret".into(),
         };
         let supervised = config(PermissionMode::Supervised, false);
-        let args = arguments(&supervised, Some("id"), true, Some(&mcp), false);
+        let args = arguments(&supervised, Some("id"), true, Some(&mcp), Map::new(), false);
         let text = args.join(" ");
         assert!(text.contains("--permission-mode default --allow-dangerously"));
         assert!(text.contains("--effort low"));
@@ -318,6 +326,29 @@ mod tests {
         assert!(text.contains("Bearer ${RUSTYCREW_MCP_TOKEN}"));
         assert!(!text.contains("secret"), "tokens stay out of command lines");
         assert!(!text.contains("--model"), "default is not a model");
+        assert!(
+            arguments(&supervised, None, false, None, Map::new(), false)
+                .iter()
+                .all(|arg| arg != "--mcp-config")
+        );
+    }
+
+    #[test]
+    fn servers_of_the_settings_stand_beside_the_own_one() {
+        let mcp = McpEndpoint {
+            url: "http://127.0.0.1:1/mcp".into(),
+            bearer: "secret".into(),
+        };
+        let mut servers = Map::new();
+        servers.insert("docs".into(), json!({ "type": "stdio" }));
+        for (mcp, count) in [(Some(&mcp), 2), (None, 1)] {
+            let config = config(PermissionMode::Supervised, false);
+            let args = arguments(&config, None, false, mcp, servers.clone(), false);
+            let at = args.iter().position(|arg| arg == "--mcp-config").unwrap();
+            let sent: Value = serde_json::from_str(&args[at + 1]).unwrap();
+            assert_eq!(sent["mcpServers"].as_object().unwrap().len(), count);
+            assert_eq!(sent["mcpServers"]["docs"]["type"], "stdio");
+        }
     }
 
     #[test]
@@ -338,7 +369,7 @@ mod tests {
             (PermissionMode::FullAccess, false, true, true),
             (PermissionMode::Auto, true, false, true),
         ] {
-            let args = arguments(&config(mode, plan), None, true, None, root);
+            let args = arguments(&config(mode, plan), None, true, None, Map::new(), root);
             assert_eq!(args.contains(&flag), expected);
             assert_eq!(args.contains(&"plan".to_owned()), plan);
             assert!(!args.contains(&"--fork-session".to_owned()));
