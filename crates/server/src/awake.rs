@@ -7,11 +7,7 @@ use crate::{Shared, util::lock};
 use rustycrew_platform::{awake, program};
 use rustycrew_proto::*;
 use std::{future::Future, sync::Mutex, time::Duration};
-use tokio::{
-    sync::watch,
-    task::JoinHandle,
-    time::{Instant, timeout},
-};
+use tokio::{task::JoinHandle, time::Instant};
 
 /// How often the threads are looked at.
 const EVERY: Duration = Duration::from_secs(5);
@@ -127,7 +123,7 @@ fn is_working(status: ThreadStatus, reason: Option<&StatusReason>) -> bool {
 #[derive(Default)]
 pub struct KeepAwake {
     shown: Mutex<Awake>,
-    running: Mutex<Option<(watch::Sender<()>, JoinHandle<()>)>>,
+    running: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl KeepAwake {
@@ -137,37 +133,43 @@ impl KeepAwake {
 
     /// Looks at the threads until [`Self::stop`].
     pub(crate) fn start(&self, app: &Shared) {
-        let (stop, mut stopped) = watch::channel(());
-        let app = std::sync::Arc::downgrade(app);
-        let task = tokio::spawn(async move {
-            let mut keeper = Keeper::new(System);
-            loop {
-                let Some(app) = app.upgrade() else { return };
-                let settings = app.store.settings().await;
-                let threads = app.store.threads(false).await;
-                // What cannot be read is left as it was.
-                if let (Ok(settings), Ok(threads)) = (settings, threads) {
-                    let working = threads
-                        .iter()
-                        .any(|t| is_working(t.status, t.reason.as_ref()));
-                    let shown = keeper.step(settings.keep_awake, working).await;
-                    *lock(&app.awake.shown) = shown;
-                }
-                drop(app);
-                if timeout(EVERY, stopped.changed()).await.is_ok() {
-                    // Dropping the keeper lets go.
-                    return;
-                }
-            }
-        });
-        *lock(&self.running) = Some((stop, task));
+        self.start_with(app, System, EVERY);
     }
 
-    /// Lets the machine sleep again.
+    fn start_with<H: Holder>(&self, app: &Shared, holder: H, every: Duration) {
+        let app = std::sync::Arc::downgrade(app);
+        *lock(&self.running) = Some(tokio::spawn(async move {
+            let mut keeper = Keeper::new(holder);
+            loop {
+                let Some(app) = app.upgrade() else { return };
+                // What cannot be read is left as it was.
+                if let Ok(settings) = app.store.settings().await {
+                    // The threads are only read while the answer matters.
+                    let working = match settings.keep_awake {
+                        true => app.store.threads(false).await.ok().map(|threads| {
+                            threads
+                                .iter()
+                                .any(|t| is_working(t.status, t.reason.as_ref()))
+                        }),
+                        false => Some(false),
+                    };
+                    if let Some(working) = working {
+                        let shown = keeper.step(settings.keep_awake, working).await;
+                        *lock(&app.awake.shown) = shown;
+                    }
+                }
+                drop(app);
+                tokio::time::sleep(every).await;
+            }
+        }));
+    }
+
+    /// Lets the machine sleep again. Does not wait for a system that is slow to answer.
     pub(crate) async fn stop(&self) {
         let running = lock(&self.running).take();
-        if let Some((stop, task)) = running {
-            drop(stop);
+        if let Some(task) = running {
+            // Ending the task drops what it holds.
+            task.abort();
             let _ = task.await;
         }
         lock(&self.shown).held = false;
@@ -177,6 +179,7 @@ impl KeepAwake {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::harness::World;
     use std::sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
@@ -232,6 +235,49 @@ mod tests {
         // Servers that were left running, and nothing at all.
         assert!(!is_working(Idle, Some(&left(2, true))));
         assert!(!is_working(Idle, Some(&left(0, false))));
+    }
+
+    const PATIENCE: Duration = Duration::from_secs(30);
+    const LOOK: Duration = Duration::from_millis(20);
+
+    async fn live(fake: &Fake, wanted: usize) {
+        let reached = async {
+            while fake.live.load(SeqCst) != wanted {
+                tokio::time::sleep(LOOK).await;
+            }
+        };
+        let reached = tokio::time::timeout(PATIENCE, reached).await;
+        assert!(reached.is_ok(), "never {wanted} holds");
+    }
+
+    #[tokio::test]
+    async fn the_threads_of_the_server_decide_and_stopping_lets_go() {
+        let world = World::new().await;
+        let fake = Fake::default();
+        world.app.awake.start_with(&world.app, fake.clone(), LOOK);
+
+        let waiting = world.thread(PermissionMode::Supervised, Some("ask")).await;
+        let asked = async {
+            while world.stored(&waiting.id).await.status != ThreadStatus::NeedsApproval {
+                tokio::time::sleep(LOOK).await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, asked).await.unwrap();
+        // Several looks, none of them during the turn before it asked.
+        let before = fake.taken.load(SeqCst);
+        world.set(|settings| settings.keep_awake = false).await;
+        live(&fake, 0).await;
+        world.set(|settings| settings.keep_awake = true).await;
+        tokio::time::sleep(LOOK * 10).await;
+        assert_eq!(fake.taken.load(SeqCst), before);
+        assert!(!world.app.awake.get().held);
+
+        world.thread(PermissionMode::Supervised, Some("hang")).await;
+        live(&fake, 1).await;
+        world.app.awake.stop().await;
+        assert_eq!(fake.live.load(SeqCst), 0);
+        assert!(!world.app.awake.get().held);
+        world.app.engine.shutdown(&world.app).await;
     }
 
     #[tokio::test(start_paused = true)]

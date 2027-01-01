@@ -55,8 +55,7 @@ instead. The composer then says so.
 
 ## What leaves the computer
 
-This is the one case where RustyCrew calls a service of the internet by itself. It does so only when
-a key is saved, and only when you press something:
+RustyCrew calls OpenRouter only when a key is saved, and only when you press something:
 
 - **The microphone**: the sound goes from your browser to your RustyCrew server, and from there to
   `openrouter.ai`, which hands it to the company that runs the model. Nothing is called before the

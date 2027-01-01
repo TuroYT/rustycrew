@@ -2,7 +2,7 @@
 //! is out.
 
 use crate::app::use_app;
-use crate::settings::controls::{Server, SwitchRow};
+use crate::settings::controls::{Row, Server, SwitchRow, Words};
 use crate::settings::index;
 use crate::ui::{Button, Size, Toast};
 use leptos::leptos_dom::helpers::set_interval_with_handle;
@@ -126,10 +126,13 @@ pub fn UpdateRows() -> impl IntoView {
             .then(|| t!("RustyCrew is up to date.", "RustyCrew est à jour.").to_owned())
     };
     let newer = move || status.get().and_then(|status| status.newer);
+    let words = Words::Text {
+        title: Signal::stored(t!("Latest release", "Dernière version").to_owned()),
+        hint: Signal::derive(move || line().unwrap_or_default()),
+    };
     view! {
         <SwitchRow entry=&index::CHECK_UPDATES binding=Server::new(|s| s.check_updates, |s, v| s.check_updates = v)/>
-        {move || line().map(|text| view! { <p class="srow-plain" role="status" dir="auto">{text}</p> })}
-        <div class="srow-plain">
+        <Row words=words>
             <Show when=move || app.shell.full_access()>
                 <Button size=Size::Sm disabled=busy on:click=check>
                     {move || match busy.get() {
@@ -143,7 +146,7 @@ pub fn UpdateRows() -> impl IntoView {
                     {t!("See the release", "Voir la version")}
                 </Button>
             })}
-        </div>
+        </Row>
     }
 }
 

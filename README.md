@@ -140,7 +140,7 @@ listens on 127.0.0.1 unless you ask otherwise. Another device needs a pairing co
 works once and expires after 15 minutes. The agents are not sandboxed by RustyCrew.
 
 There is no telemetry, and the server downloads no list of models. By itself it makes one request on
-the internet: once a day it asks GitHub whether a newer RustyCrew is out, which you can turn off in
+the internet: when it starts, then once a day, it asks GitHub whether a newer RustyCrew is out. Turn that off in
 **Settings > About**. If you link it to a RustyCrew Connect server, it also connects to that one.
 Two more features call out, both off until you turn them on:
 [dictation](docs/guide/dictation.md) sends what you say to OpenRouter when you press the microphone,

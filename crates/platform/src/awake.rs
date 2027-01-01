@@ -207,3 +207,19 @@ mod tests {
         panic!("a program that ended holds nothing");
     }
 }
+
+// These systems grant it to anybody, so the real one is tried.
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod native_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_system_grants_a_hold() {
+        let path = crate::program::search_path();
+        let mut hold = Hold::take(&path, "RustyCrew", "Tests are running")
+            .await
+            .unwrap();
+        assert!(!hold.is_lost());
+        drop(hold);
+    }
+}

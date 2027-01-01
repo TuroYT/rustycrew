@@ -10,7 +10,7 @@ order: 25
 ## Update
 
 There is no automatic update. RustyCrew tells you when a newer release is out, once, and
-**Settings > About** shows it with a button to look now. It asks GitHub once a day, which
+**Settings > About** shows it with a button to look now. It asks GitHub when it starts, then once a day, which
 **Look for new versions** on the same page turns off. To update, run the new installer on Windows, or the install line of
 [Install and first start](getting-started.md) on Linux and macOS. From source, in its folder:
 

@@ -84,7 +84,7 @@ profile only for RustyCrew works too.
 
 RustyCrew has no telemetry, and the project has no server of its own that it could talk to.
 
-By itself the server makes one request: once a day it asks `api.github.com` for the latest release of
+By itself the server makes one request: when it starts, then once a day, it asks `api.github.com` for the latest release of
 RustyCrew. The request carries no version and no id, but GitHub sees the address of your network, as
 with any page. Nothing is downloaded or installed. Turn it off with **Look for new versions** in
 **Settings > About**. The server does not look for new versions of the agents, and it downloads no

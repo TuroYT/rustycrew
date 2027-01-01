@@ -10,8 +10,8 @@ All notable changes to this project are written here. The format follows
 
 - The computer no longer falls asleep while an agent works (Linux, macOS and Windows). Turn it off
   with "Keep the computer awake" in Settings > General.
-- You are told when a newer RustyCrew is out. The server asks GitHub once a day and sends nothing
-  about you. Turn it off with "Look for new versions" in Settings > About.
+- You are told when a newer RustyCrew is out. The server asks GitHub when it starts, then
+  once a day, and sends nothing about you. Turn it off with "Look for new versions" in Settings > About.
 
 ## [0.4.5] - 2027-01-01
 
