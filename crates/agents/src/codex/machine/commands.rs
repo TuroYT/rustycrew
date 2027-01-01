@@ -159,6 +159,9 @@ impl Machine {
     }
 
     pub(super) fn goal_answered(&mut self, step: Step, answer: Result<Value, RpcError>) {
+        if matches!(step, Step::Paused(false)) {
+            self.pausing = false;
+        }
         let answer = match (answer, &step) {
             (Ok(answer), _) => answer,
             (Err(error), Step::Paused(false)) => {
@@ -268,6 +271,7 @@ impl Machine {
             return;
         }
         self.goal = Some("paused".to_owned());
+        self.pausing = true;
         let paused = json!({ "status": "paused" });
         self.goal_call(Step::Paused(false), "thread/goal/set", paused);
         self.notice(NoticeLevel::Info, why);

@@ -322,6 +322,8 @@ pub(super) struct Machine {
     plans: u64,
     /// The state of the goal, in the words of Codex.
     goal: Option<String>,
+    /// Codex was told to pause its goal and did not answer yet.
+    pausing: bool,
     opened_at: Millis,
     meter: Meter,
     fatal: Option<String>,
@@ -357,6 +359,7 @@ impl Machine {
             granted: BTreeSet::new(),
             plans: 0,
             goal: None,
+            pausing: false,
             opened_at: 0,
             meter: Meter::default(),
             fatal: None,
@@ -1133,8 +1136,11 @@ impl Machine {
                 self.start_turn(true);
                 if let Some(turn) = &mut self.turn {
                     turn.id = id;
+                    // The next turn of the goal, begun before Codex read that it is paused.
+                    turn.interrupting = self.pausing;
                 }
                 self.emit(AgentEvent::TurnStarted);
+                self.send_interrupt();
             }
             Some(mine) if mine.id.is_none() => {
                 mine.id = id;

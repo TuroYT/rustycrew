@@ -284,8 +284,9 @@ pub(super) fn decide(kind: &AskKind, answer: RequestAnswer) -> (Value, Option<St
             };
             json!({ "decision": decision })
         }
+        // What holds for longer is remembered here, never by Codex.
         AskKind::Permissions(permissions) if allowed => {
-            json!({ "permissions": permissions, "scope": if session { "session" } else { "turn" } })
+            json!({ "permissions": permissions, "scope": "turn" })
         }
         AskKind::ToolCall { persist } => {
             let meta = (allowed && session && *persist).then(|| json!({ "persist": "session" }));

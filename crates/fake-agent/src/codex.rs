@@ -426,12 +426,17 @@ impl Codex {
         self.turns += 1;
         let turn = format!("turn-{}", self.turns);
         self.begin_turn(&turn);
+        let mut works = 50;
         let text = match &mut self.goal {
             Some(goal) if goal.status == "active" => {
                 goal.turns += 1;
                 let text = format!("Step {} towards: {}", goal.turns, goal.objective);
                 if goal.turns == 2 && !goal.objective.contains("forever") {
                     goal.status = "complete".to_owned();
+                }
+                if goal.objective.contains("forever") {
+                    // Long enough to be stopped.
+                    works = 6000;
                 }
                 self.tell_goal();
                 text
@@ -443,7 +448,7 @@ impl Codex {
         let told = self
             .open(Channel::Answer)
             .and_then(|()| self.write(&text))
-            .and_then(|()| self.pause(scaled(Duration::from_millis(50))))
+            .and_then(|()| self.pause(scaled(Duration::from_millis(works))))
             .and_then(|()| self.close());
         match told {
             Ok(()) => self.complete("completed", &Value::Null),

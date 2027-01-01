@@ -538,7 +538,18 @@ fn allowed_then_asked(method: &str, params: &Value) -> (bool, bool) {
             scope: AllowScope::Session,
         },
     });
-    machine.take();
+    let out = machine.take().out;
+    let is_once = |answer: &Value| match method {
+        "item/permissions/requestApproval" => answer["scope"] == "turn",
+        "mcpServer/elicitation/request" => {
+            answer["action"] == "accept" && answer["_meta"].is_null()
+        }
+        _ => answer["decision"] == "accept",
+    };
+    assert!(
+        matches!(&out[..], [Out::Reply { answer: Ok(answer), .. }] if is_once(answer)),
+        "Codex must not remember it: {out:?}"
+    );
     (offered, ask(&mut machine).is_some())
 }
 
@@ -557,6 +568,13 @@ fn a_tool_without_its_names_is_never_allowed_for_the_conversation() {
         assert_eq!(ask(json!("s"), odd.clone()), (false, true), "{odd}");
         assert_eq!(ask(odd.clone(), odd.clone()), (false, true), "{odd}");
     }
+}
+
+#[test]
+fn a_patch_whose_files_are_unknown_is_never_allowed_for_the_conversation() {
+    let params = json!({ "threadId": "t", "turnId": "1", "itemId": "unknown" });
+    let asked = allowed_then_asked("item/fileChange/requestApproval", &params);
+    assert_eq!(asked, (false, true));
 }
 
 #[test]
@@ -675,6 +693,35 @@ fn a_goal_from_before_does_not_start_by_itself() {
         )),
         0
     );
+}
+
+#[test]
+fn a_turn_that_the_goal_began_before_it_was_paused_is_stopped() {
+    let mut machine = running();
+    let goal = json!({ "status": "active", "createdAt": i64::MAX });
+    notify(
+        &mut machine,
+        "thread/goal/updated",
+        json!({ "threadId": "t", "goal": goal }),
+    );
+    machine.command(AgentCommand::Interrupt);
+    let (pause, ..) = call(&mut machine, "thread/goal/set");
+    // The turn was over when Codex read about the stop, and the next one runs.
+    completed(&mut machine, "completed");
+    let begun = |id: &str| json!({ "threadId": "t", "turn": { "id": id } });
+    notify(&mut machine, "turn/started", begun("2"));
+    let (_, _, stop) = call(&mut machine, "turn/interrupt");
+    assert_eq!(stop["turnId"], "2");
+    machine.answered(pause, Ok(json!({ "goal": { "status": "paused" } })));
+    machine.take();
+    let ended = json!({ "threadId": "t", "turn": { "id": "2", "status": "interrupted" } });
+    notify(&mut machine, "turn/completed", ended);
+    // Once it is paused, a turn that Codex begins has another reason.
+    machine.incoming(Incoming::Notification {
+        method: "turn/started".to_owned(),
+        params: begun("3"),
+    });
+    assert!(machine.take().out.is_empty());
 }
 
 #[test]
