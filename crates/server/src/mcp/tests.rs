@@ -112,12 +112,9 @@ async fn initialize_picks_a_revision_both_sides_know() {
             reply["result"]["capabilities"]["tools"]["listChanged"],
             false
         );
-        assert!(
-            reply["result"]["instructions"]
-                .as_str()
-                .unwrap()
-                .contains("crew_overview")
-        );
+        let instructions = reply["result"]["instructions"].as_str().unwrap();
+        assert!(instructions.contains("crew_overview"));
+        assert!(instructions.contains("![caption](path/to/file.png)"));
     }
     // No parameters at all is still a handshake.
     let bare = rpc(

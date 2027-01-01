@@ -307,3 +307,53 @@
   padding: 0.5rem 0.875rem 0.75rem;
   font-family: var(--font-sans);
 }
+
+/* Pictures, videos and sounds named in an answer. */
+.embed {
+  display: block;
+  margin-block: 0.65rem;
+}
+.embed-image {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl);
+  cursor: zoom-in;
+}
+.embed-image img,
+.embed-video {
+  display: block;
+  max-width: 100%;
+  max-height: 24rem;
+}
+.embed-video {
+  border-radius: var(--radius-2xl);
+}
+.embed-audio {
+  width: min(24rem, 100%);
+}
+.embed-loading {
+  display: grid;
+  place-items: center start;
+  min-height: 3rem;
+}
+.embed-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.embed-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+.embed-large {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+}

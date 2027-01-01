@@ -6,6 +6,12 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Answers show the pictures, videos and sounds of the project folder that they name, as a
+  Markdown image or as a path on its own line. A picture opens large when clicked. Agents
+  are told so.
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

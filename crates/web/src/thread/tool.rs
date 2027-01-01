@@ -488,7 +488,7 @@ fn Output(
 pub fn Prose(text: RwSignal<String>) -> impl IntoView {
     view! {
         <Show when=move || text.with(|text| !text.trim().is_empty())>
-            <Markdown text streaming=false/>
+            <Markdown text streaming=false media=true/>
         </Show>
     }
 }

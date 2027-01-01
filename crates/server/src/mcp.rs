@@ -45,6 +45,13 @@ Call crew_overview first. Use delegate_task to hand a self-contained task to ano
 thread_read to see what a thread did, and thread_send to message one. You cannot answer a thread's questions or approvals: \
 when one waits for a person, tell the user. A thread never gets more rights than yours.";
 
+/// Told with the tools, whichever they are: nothing else says that the chat shows media.
+const MEDIA_INSTRUCTIONS: &str = "Your answers can show pictures, videos and sounds to the user. \
+Write ![caption](path/to/file.png), or put the path alone on its own line, with a blank line around it. \
+The file must be inside your working folder: copy a screenshot there first, in a folder git ignores, \
+and write <...> around a path that has spaces. PNG, JPEG, GIF, WebP, MP4, WebM and common sound formats work, SVG does not. \
+Pictures on the web are not loaded, they stay links.";
+
 /// A tool call that failed in a way its caller can read and act on.
 #[derive(Debug)]
 pub struct ToolError(pub String);
@@ -337,7 +344,8 @@ impl Offer {
     fn instructions(&self) -> String {
         let crew = self.crew.then_some(INSTRUCTIONS);
         let pages = self.pages.then_some(pages::INSTRUCTIONS);
-        let all: Vec<&str> = crew.into_iter().chain(pages).collect();
+        let media = Some(MEDIA_INSTRUCTIONS);
+        let all: Vec<&str> = crew.into_iter().chain(pages).chain(media).collect();
         all.join("\n\n")
     }
 }

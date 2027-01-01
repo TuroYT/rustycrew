@@ -5,6 +5,7 @@
 
 pub mod ast;
 mod chip;
+mod embed;
 pub mod files;
 pub mod links;
 mod split;
@@ -33,8 +34,11 @@ pub fn Markdown(
     /// More text is coming, so the last block may be incomplete.
     #[prop(into)]
     streaming: Signal<bool>,
+    /// Pictures, videos and sounds of the workspace that the text names are shown in it.
+    #[prop(optional)]
+    media: bool,
 ) -> impl IntoView {
-    let place = Place::find();
+    let place = Place::find(media);
     let splitter = StoredValue::new(Splitter::default());
     let slots = RwSignal::new(Vec::<Slot>::new());
     let references = RwSignal::new(Arc::new(References::new()));
@@ -68,7 +72,15 @@ pub fn Markdown(
         <div class="prose" dir="auto" aria-busy=move || streaming.get().then_some("true")>
             <For each=move || slots.get() key=|slot| slot.at let:slot>
                 <div class="prose-block" class:fresh={slot.at >= known}>
-                    <TopBlock source=slot.source references place/>
+                    <TopBlock
+                        source=slot.source
+                        references
+                        place
+                        // A player would start over with every token.
+                        growing=Memo::new(move |_| {
+                            streaming.get() && slots.with(|slots| slots.len() == slot.at + 1)
+                        })
+                    />
                 </div>
             </For>
         </div>
@@ -89,7 +101,7 @@ pub fn words(source: &str) -> String {
 /// Plain text whose addresses and paths can be followed.
 #[component]
 pub fn Linked(#[prop(into)] text: String) -> impl IntoView {
-    text_view(&text, Place::find())
+    text_view(&text, Place::find(false))
 }
 
 /// One top-level block on screen.
@@ -124,10 +136,12 @@ fn fill<'a>(slots: &mut Vec<Slot>, blocks: impl ExactSizeIterator<Item = &'a str
 struct Place {
     /// `None` when files cannot be opened from here.
     thread: StoredValue<Option<(ThreadId, String)>>,
+    /// See [`Markdown`].
+    media: bool,
 }
 
 impl Place {
-    fn find() -> Self {
+    fn find(media: bool) -> Self {
         let app = use_app();
         let thread = untrack(|| {
             app.current_thread()
@@ -136,6 +150,7 @@ impl Place {
         });
         Self {
             thread: StoredValue::new(thread),
+            media,
         }
     }
 
@@ -162,6 +177,8 @@ fn TopBlock(
     source: ArcRwSignal<String>,
     references: RwSignal<Arc<References>>,
     place: Place,
+    /// Still being written.
+    growing: Memo<bool>,
 ) -> impl IntoView {
     let source = RwSignal::from(source);
     let fence = Memo::new(move |_| source.with(|source| fenced(source)));
@@ -182,6 +199,8 @@ fn TopBlock(
             view! { <CodeBlock language text/> }.into_any()
         }
         None => {
+            let media = place.media && !growing.get();
+            let place = Place { media, ..place };
             let blocks = source.with(|source| references.with(|known| parse(source, known)));
             blocks_view(blocks, place)
         }
@@ -198,8 +217,13 @@ fn blocks_view(blocks: Vec<Block>, place: Place) -> AnyView {
 
 fn block_view(block: Block, place: Place) -> AnyView {
     match block {
-        Block::Paragraph(children) => view! { <p>{inlines(children, place)}</p> }.into_any(),
-        Block::Tight(children) => inlines(children, place),
+        Block::Paragraph(children) => match embed::alone(&children, place) {
+            Some(shown) => shown,
+            None => view! { <p>{inlines(children, place)}</p> }.into_any(),
+        },
+        Block::Tight(children) => {
+            embed::alone(&children, place).unwrap_or_else(|| inlines(children, place))
+        }
         Block::Heading { level, children } => {
             let children = inlines(children, place);
             // The page has its title already.
@@ -339,6 +363,9 @@ fn inline_view(inline: Inline, place: Place) -> AnyView {
         Inline::Strike(children) => view! { <s>{inlines(children, place)}</s> }.into_any(),
         Inline::Link { url, children } => link_view(&url, children, place),
         Inline::Image { url, children } => {
+            if let Some(shown) = embed::image(&url, &children, place) {
+                return shown;
+            }
             let children = if children.is_empty() {
                 vec![Inline::Text("image".into())]
             } else {

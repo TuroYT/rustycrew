@@ -6,6 +6,7 @@ mod edit;
 pub mod finder;
 mod folders;
 mod media;
+pub use media::load_media;
 mod search;
 mod source;
 mod table;
