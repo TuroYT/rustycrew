@@ -59,6 +59,12 @@ fn validate(app: &Shared, settings: &Settings) -> Reply<()> {
             "Threads can settle after {MAX_SETTLE_DAYS} days at most. Use 0 to turn it off."
         )));
     }
+    let presets = &settings.snooze_presets;
+    if presets.len() > MAX_SNOOZE_PRESETS || !presets.iter().all(|preset| preset.is_valid()) {
+        return Err(invalid(format!(
+            "The snooze menu takes {MAX_SNOOZE_PRESETS} options at most, each from 1 minute to a year, or at a time of day."
+        )));
+    }
     if settings.commit_instructions.chars().count() > MAX_TEXT_CHARS {
         return Err(invalid(format!(
             "The instructions for commit messages can have {MAX_TEXT_CHARS} characters at most."

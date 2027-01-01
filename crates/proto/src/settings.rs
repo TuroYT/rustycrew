@@ -34,6 +34,8 @@ pub struct Settings {
     pub settle_after_days: u32,
     /// Settle a thread once its pull request is merged or closed.
     pub settle_on_merge: bool,
+    /// The choices of the snooze menu. It may be empty: a date of one's own stays.
+    pub snooze_presets: Vec<SnoozePreset>,
     /// Models the user starred, in the order they were added.
     pub favorite_models: Vec<FavoriteModel>,
     /// Give agents the RustyCrew tools (list threads, delegate work, schedule).
@@ -76,6 +78,7 @@ impl Default for Settings {
             commit_instructions: String::new(),
             settle_after_days: 7,
             settle_on_merge: true,
+            snooze_presets: SnoozePreset::defaults(),
             favorite_models: Vec::new(),
             agent_tools: true,
             browser: BrowserSettings::default(),

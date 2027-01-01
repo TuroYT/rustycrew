@@ -4,6 +4,7 @@ use super::{Profile, agents, blocked, change, line, rows, text};
 use crate::api::{paths, projects::clean_actions, trust::describe};
 use rustycrew_proto::*;
 use rustycrew_store::foreign::Row;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -314,6 +315,12 @@ fn add_action(actions: &mut Vec<ProjectAction>, script: &Value) -> Result<(), St
         name: part("name"),
         command: part("command"),
         on_worktree: script.get("runOnWorktreeCreate").and_then(Value::as_bool) == Some(true),
+        // Its names are ours. One that it adds later shows as the usual picture.
+        icon: script
+            .get("icon")
+            .and_then(|icon| ActionIcon::deserialize(icon).ok())
+            .unwrap_or_default(),
+        shortcut: None,
     };
     let name = action.name.to_lowercase();
     let mut all = actions.clone();
@@ -324,6 +331,7 @@ fn add_action(actions: &mut Vec<ProjectAction>, script: &Value) -> Result<(), St
         Some(known) => {
             known.command = action.command.clone();
             known.on_worktree = action.on_worktree;
+            known.icon = action.icon;
         }
         None => all.push(action),
     }

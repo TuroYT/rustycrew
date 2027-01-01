@@ -183,11 +183,13 @@ pub fn hello(now: Millis) -> Hello {
             name: "tests".into(),
             command: "cargo test".into(),
             on_worktree: false,
+            ..ProjectAction::default()
         },
         ProjectAction {
             name: "dev server".into(),
             command: "trunk serve".into(),
             on_worktree: false,
+            ..ProjectAction::default()
         },
     ];
     let mut atlas = project("atlas", "atlas", 2);

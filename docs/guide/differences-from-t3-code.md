@@ -44,7 +44,8 @@ nobody has asked for it.
 ## Bring your setup over
 
 Open **Settings > General > Import from T3 Code** and press **Preview**. Untick what you do not want, then
-press **Import**. It takes projects, agents, settings and keyboard shortcuts. The files of T3 Code are
+press **Import**. It takes projects, agents, settings and keyboard shortcuts. The shortcuts of project
+actions do not come along: set them again in **Settings > Projects > Edit actions**. The files of T3 Code are
 never changed. Values marked as secret are not read: type them again in **Settings > Providers**.
 
 RustyCrew asks whether you trust the folders that become projects.

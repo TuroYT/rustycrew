@@ -1123,3 +1123,24 @@
   padding: 0;
   list-style: none;
 }
+
+/* The choices of the snooze menu */
+.snooze-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.snooze-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.snooze-option .input {
+  width: auto;
+  min-width: 0;
+}
+.snooze-option .snooze-amount {
+  width: 5rem;
+  text-align: end;
+}

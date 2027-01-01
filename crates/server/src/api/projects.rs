@@ -12,6 +12,7 @@ use crate::{
 };
 use rustycrew_git::Repo;
 use rustycrew_platform::path::{Identity, is_plain_name, is_same_disk, strip_prefix};
+use rustycrew_proto::shortcuts::action_chord;
 use rustycrew_proto::{rpc::*, *};
 use rustycrew_store::StoreError;
 use std::{
@@ -408,6 +409,7 @@ pub(crate) fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAct
         )));
     }
     let mut seen = HashSet::new();
+    let mut keys_seen = HashSet::new();
     let mut clean = Vec::with_capacity(actions.len());
     for action in actions {
         let name = action.name.trim();
@@ -429,10 +431,28 @@ pub(crate) fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAct
         if !seen.insert(name.to_lowercase()) {
             return Err(invalid(format!("Two actions are called “{name}”.")));
         }
+        let shortcut = match action.shortcut.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(keys) => {
+                let chord = action_chord(keys).map_err(|_| {
+                    invalid(format!(
+                        "The shortcut of “{name}” needs Ctrl, Alt or Cmd, or a function key."
+                    ))
+                })?;
+                if !keys_seen.insert(chord.to_string()) {
+                    return Err(invalid(format!(
+                        "The shortcut of “{name}” is already that of another action."
+                    )));
+                }
+                Some(chord.to_string())
+            }
+        };
         clean.push(ProjectAction {
             name: name.to_owned(),
             command: command.to_owned(),
             on_worktree: action.on_worktree,
+            icon: action.icon,
+            shortcut,
         });
     }
     Ok(clean)
@@ -520,8 +540,21 @@ mod tests {
         ProjectAction {
             name: name.into(),
             command: command.into(),
-            on_worktree: false,
+            ..ProjectAction::default()
         }
+    }
+
+    #[test]
+    fn the_shortcut_of_an_action_is_tidied_and_unique() {
+        let with = |name: &str, keys: &str| ProjectAction {
+            shortcut: Some(keys.into()),
+            ..action(name, "true")
+        };
+        let clean = clean_actions(vec![with("a", " Mod+Shift+T "), with("b", " ")]).unwrap();
+        assert_eq!(clean[0].shortcut.as_deref(), Some("mod+shift+t"));
+        assert_eq!(clean[1].shortcut, None);
+        assert!(clean_actions(vec![with("a", "t")]).is_err());
+        assert!(clean_actions(vec![with("a", "mod+t"), with("b", "Mod+T")]).is_err());
     }
 
     #[test]

@@ -698,6 +698,7 @@ mod tests {
             name: "x".into(),
             command: command.into(),
             on_worktree: false,
+            ..ProjectAction::default()
         };
         let long = "é".repeat(61);
         let actions = [action(""), action("  npm run dev\nsecond"), action(&long)];

@@ -6,6 +6,17 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The choices of the snooze menu can be changed in **Settings > Threads**.
+- Project actions have an icon and can have a keyboard shortcut.
+
+### Fixed
+
+- On a Mac, **Show 30 days** and **Show 90 days** are on `Cmd+Alt+3` and `4`: the system keeps
+  `Cmd+Shift+3` and `4` for screenshots.
+- The import from T3 Code keeps your shortcut for dictation.
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

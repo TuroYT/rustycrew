@@ -1151,8 +1151,19 @@
   padding-bottom: 0.75rem;
   border-bottom: 1px solid var(--border);
 }
-.action-draft .switch {
+.action-draft .switch,
+.action-warning {
   grid-column: 1 / -1;
+}
+.action-looks {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.action-looks .input {
+  flex: 1 1 12rem;
+  min-width: 0;
 }
 @media (max-width: 639px) {
   .snooze-fields {

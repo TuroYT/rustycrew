@@ -221,7 +221,10 @@ fn boot() -> App {
     let app = assemble(net);
     app.router.intercept_links();
     crate::panel::browser::follow_links(app);
-    app.commands.listen(move || app.key_context());
+    app.commands.listen(
+        move || app.key_context(),
+        move |stroke, context| crate::actions::under_keys(app, stroke, context),
+    );
     #[cfg(any(debug_assertions, feature = "demo"))]
     if crate::router::ONE_PAGE || app.router.is_demo() && crate::remote::get().is_none() {
         crate::demo::start(app);

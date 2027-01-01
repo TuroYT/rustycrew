@@ -186,6 +186,7 @@ impl World {
             name: "Prepare".into(),
             command: (*command).into(),
             on_worktree: true,
+            ..ProjectAction::default()
         };
         self.project.actions = commands.iter().map(action).collect();
         self.app.store.project_save(&self.project).await.unwrap();

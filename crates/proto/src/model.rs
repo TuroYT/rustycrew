@@ -15,14 +15,47 @@ pub enum WorkspaceKind {
     Unknown,
 }
 
+/// The picture of an action.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionIcon {
+    #[default]
+    Play,
+    Test,
+    Lint,
+    Configure,
+    Build,
+    Debug,
+}
+
+impl ActionIcon {
+    pub const ALL: [Self; 6] = [
+        Self::Play,
+        Self::Test,
+        Self::Lint,
+        Self::Configure,
+        Self::Build,
+        Self::Debug,
+    ];
+
+    pub fn is_play(&self) -> bool {
+        *self == Self::Play
+    }
+}
+
 /// A command the user runs in a project terminal.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectAction {
     pub name: String,
     pub command: String,
     /// Also run it when a worktree is created for this project.
     #[serde(default)]
     pub on_worktree: bool,
+    #[serde(default, skip_serializing_if = "ActionIcon::is_play")]
+    pub icon: ActionIcon,
+    /// Keys that run it while its project is open, written as in `mod+shift+t`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

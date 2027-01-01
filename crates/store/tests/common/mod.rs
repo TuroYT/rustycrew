@@ -67,6 +67,7 @@ pub fn project(id: &str, path: &str) -> Project {
             name: "test".into(),
             command: "cargo test".into(),
             on_worktree: true,
+            ..ProjectAction::default()
         }],
     }
 }

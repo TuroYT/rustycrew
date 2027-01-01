@@ -756,6 +756,7 @@ mod tests {
                 name: "Deploy".into(),
                 command: "TOKEN=secret deploy".into(),
                 on_worktree: false,
+                ..ProjectAction::default()
             }],
         };
         let terminal = TerminalInfo {

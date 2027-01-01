@@ -134,6 +134,10 @@ async fn bad_settings_are_refused_and_change_nothing() {
         Box::new(|s| s.default_config.agent = "nobody".into()),
         Box::new(|s| s.default_config.agent = "claude".into()),
         Box::new(|s| s.settle_after_days = 99_999),
+        Box::new(|s| s.snooze_presets = vec![SnoozePreset::After { minutes: 0 }]),
+        Box::new(|s| {
+            s.snooze_presets = vec![SnoozePreset::After { minutes: 5 }; MAX_SNOOZE_PRESETS + 1];
+        }),
         Box::new(|s| s.worktree_root = "relative/path".into()),
         Box::new(|s| {
             let agent = s.agents.get_mut(&AgentId::new("fake")).unwrap();
@@ -705,6 +709,7 @@ async fn a_project_keeps_its_folder_when_it_is_edited() {
         name: "Test".into(),
         command: " cargo test ".into(),
         on_worktree: true,
+        ..ProjectAction::default()
     }];
     sent.default_workspace = Some(WorkspaceKind::Worktree);
     let saved = world
