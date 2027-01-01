@@ -4,6 +4,7 @@
 //! every path is relative to it and nothing outside of it is listed, committed, restored
 //! or discarded.
 
+mod actions;
 mod changes;
 mod checkpoint;
 mod conversation;
@@ -13,9 +14,11 @@ mod files;
 mod github;
 mod grep;
 mod history;
+mod hooks;
 mod lines;
 mod patch;
 mod pulls;
+mod pulse;
 mod remote;
 mod restore;
 mod status;
@@ -30,6 +33,7 @@ pub use diff::lines::MAX_LINES;
 pub use grep::{DEFAULT_MATCHES, GrepSpec, MAX_MATCHES, grep};
 pub use history::{DEFAULT_PAGE, MAX_PAGE};
 pub use pulls::MAX_SEARCH;
+pub use pulse::{FailedCheck, Pulse, Remark};
 pub use text::{redact, redact_url, slug};
 pub use tools::tools;
 

@@ -249,6 +249,24 @@ rpcs! {
     /// Pull requests of the project's repository whose title or number matches `query`,
     /// newest first. An empty query lists the open ones.
     private PrSearch { project_id: ProjectId, query: String, limit: u32 } -> Vec<PrSummary>;
+    /// Merges it on GitHub. `head` is the commit the person saw: with a newer one it is refused.
+    /// Keeps the branch, here and there.
+    write PrMerge { thread_id: ThreadId, number: u64, method: MergeMethod, head: String } -> ();
+    /// Writes in its conversation. At most [`MAX_PR_TEXT`] characters.
+    write PrCommentAdd { thread_id: ThreadId, number: u64, body: String } -> ();
+    /// Only an approval can do without a text. `head` as in [`PrMerge`].
+    write PrReviewAdd {
+        thread_id: ThreadId,
+        number: u64,
+        verdict: PrVerdict,
+        body: String,
+        head: String,
+    } -> ();
+    /// Switches the folder of the thread to the branch of a pull request, forks included.
+    write PrCheckout { thread_id: ThreadId, number: u64 } -> GitStatus;
+    /// A new thread in a new worktree, on the branch of a pull request. No setup command of the
+    /// project runs there: they would run code that nobody here has read.
+    write PrThread { project_id: ProjectId, number: u64 } -> Thread;
     /// Stops a push, a pull, a pull request creation or a clone that is running.
     write GitCancel { target: GitTarget } -> bool;
 
@@ -447,6 +465,9 @@ pub struct ThreadPatch {
     #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<Option<Millis>>,
     pub auto_settle: Option<bool>,
+    /// See [`Thread::watch_pull_request`]. `Some(None)` follows the settings again.
+    #[serde(deserialize_with = "present", skip_serializing_if = "Option::is_none")]
+    pub watch_pull_request: Option<Option<bool>>,
 }
 
 /// Tells `null` from a missing field.

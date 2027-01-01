@@ -4,13 +4,16 @@
 use crate::exec::failure;
 use crate::github::{explain, explain_missing};
 use crate::pulls::{Login, parse, parse_time};
+use crate::pulse::takes_part;
 use crate::text::cut;
 use crate::{Repo, Result, invalid};
 use rustycrew_proto::*;
 use serde::Deserialize;
 use std::time::Duration;
 
-const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){\
+const QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){\
+viewerPermission viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed \
+pullRequest(number:$number){viewerDidAuthor authorAssociation \
 comments(last:30){totalCount nodes{author{__typename login}body createdAt url}}\
 reviews(last:30){totalCount nodes{author{__typename login}body state submittedAt url}}\
 reviewThreads(last:50){totalCount nodes{isResolved path line comments(first:20){totalCount nodes{author{__typename login}body createdAt url}}}}}}}";
@@ -32,11 +35,47 @@ struct Data {
 #[serde(rename_all = "camelCase")]
 struct Repository {
     pull_request: Option<Asked>,
+    viewer_permission: Option<String>,
+    viewer_default_merge_method: Option<String>,
+    #[serde(default)]
+    merge_commit_allowed: bool,
+    #[serde(default)]
+    squash_merge_allowed: bool,
+    #[serde(default)]
+    rebase_merge_allowed: bool,
+}
+
+impl Repository {
+    /// Empty for an account that may only read. The one GitHub would offer comes first.
+    fn merge_methods(&self) -> Vec<MergeMethod> {
+        let permission = self.viewer_permission.as_deref();
+        if !matches!(permission, Some("WRITE" | "MAINTAIN" | "ADMIN")) {
+            return Vec::new();
+        }
+        let mut methods: Vec<MergeMethod> = [
+            (self.merge_commit_allowed, MergeMethod::Merge),
+            (self.squash_merge_allowed, MergeMethod::Squash),
+            (self.rebase_merge_allowed, MergeMethod::Rebase),
+        ]
+        .into_iter()
+        .filter_map(|(allowed, method)| allowed.then_some(method))
+        .collect();
+        let usual = match self.viewer_default_merge_method.as_deref() {
+            Some("SQUASH") => MergeMethod::Squash,
+            Some("REBASE") => MergeMethod::Rebase,
+            _ => MergeMethod::Merge,
+        };
+        methods.sort_by_key(|method| *method != usual);
+        methods
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Asked {
+    #[serde(default)]
+    viewer_did_author: bool,
+    author_association: Option<String>,
     comments: List<Comment>,
     reviews: List<Review>,
     review_threads: List<Thread>,
@@ -82,6 +121,9 @@ struct Thread {
 pub(crate) struct Conversation {
     pub comments: Vec<PrComment>,
     pub truncated: bool,
+    pub merge_methods: Vec<MergeMethod>,
+    pub own: bool,
+    pub outside: bool,
 }
 
 impl Conversation {
@@ -153,11 +195,21 @@ impl Conversation {
 
 fn read(json: &[u8]) -> Result<Conversation> {
     let answer: Answer = parse(json)?;
-    let asked = answer.data.repository.and_then(|found| found.pull_request);
-    let Some(asked) = asked else {
+    let mut repository = answer.data.repository;
+    let asked = repository.as_mut().and_then(|it| it.pull_request.take());
+    let (Some(repository), Some(asked)) = (repository, asked) else {
         return invalid("GitHub did not find the pull request.");
     };
-    let mut told = Conversation::default();
+    let mut told = Conversation {
+        merge_methods: repository.merge_methods(),
+        own: asked.viewer_did_author,
+        outside: !asked.viewer_did_author
+            && asked
+                .author_association
+                .as_deref()
+                .is_some_and(|part| !takes_part(part)),
+        ..Conversation::default()
+    };
     let comments = told.seen(asked.comments);
     let mut all: Vec<PrComment> = comments.into_iter().map(|c| told.comment(c)).collect();
     let reviews = told.seen(asked.reviews);
@@ -169,7 +221,7 @@ fn read(json: &[u8]) -> Result<Conversation> {
 }
 
 /// Host, owner and name of `https://host/owner/name/pull/7`.
-fn place_of(url: &str) -> Option<[&str; 3]> {
+pub(crate) fn place_of(url: &str) -> Option<[&str; 3]> {
     let (path, _) = url.strip_prefix("https://")?.rsplit_once("/pull/")?;
     let mut parts = path.split('/');
     let place = [parts.next()?, parts.next()?, parts.next()?];
@@ -269,6 +321,50 @@ mod unit {
         // The limit falls in the middle of an é.
         let split = format!("a{}", "é".repeat(MAX_COMMENT / 2));
         assert_eq!(one(&split), (MAX_COMMENT - 1, true));
+    }
+
+    #[test]
+    fn the_ways_to_merge_are_those_the_account_may_use() {
+        let methods = |fields: &str| {
+            let json = format!(
+                r#"{{"data":{{"repository":{{{fields}"pullRequest":{{"viewerDidAuthor":true,"comments":{NOTHING},"reviews":{NOTHING},"reviewThreads":{NOTHING}}}}}}}}}"#
+            );
+            let told = read(json.as_bytes()).unwrap();
+            assert!(told.own);
+            told.merge_methods
+        };
+        let all =
+            r#""mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,"#;
+        let (merge, squash, rebase) =
+            (MergeMethod::Merge, MergeMethod::Squash, MergeMethod::Rebase);
+        let usual = |permission: &str, method: &str| {
+            methods(&format!(
+                r#"{all}"viewerPermission":"{permission}","viewerDefaultMergeMethod":"{method}","#
+            ))
+        };
+        assert_eq!(usual("WRITE", "SQUASH"), [squash, merge, rebase]);
+        assert_eq!(usual("ADMIN", "MERGE"), [merge, squash, rebase]);
+        assert_eq!(usual("READ", "MERGE"), []);
+        assert_eq!(usual("TRIAGE", "MERGE"), []);
+        // The usual way may not be one of those allowed.
+        let only = r#""rebaseMergeAllowed":true,"viewerPermission":"MAINTAIN","viewerDefaultMergeMethod":"MERGE","#;
+        assert_eq!(methods(only), [rebase]);
+        assert_eq!(methods(""), [], "unknown");
+    }
+
+    #[test]
+    fn the_work_of_a_stranger_is_marked() {
+        let outside = |fields: &str| {
+            let json = format!(
+                r#"{{"data":{{"repository":{{"pullRequest":{{{fields}"comments":{NOTHING},"reviews":{NOTHING},"reviewThreads":{NOTHING}}}}}}}}}"#
+            );
+            read(json.as_bytes()).unwrap().outside
+        };
+        assert!(outside(r#""authorAssociation":"CONTRIBUTOR","#));
+        assert!(!outside(r#""authorAssociation":"MEMBER","#));
+        assert!(!outside(
+            r#""viewerDidAuthor":true,"authorAssociation":"NONE","#
+        ));
     }
 
     #[test]

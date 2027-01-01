@@ -1,9 +1,9 @@
 //! Keeps the pull requests of threads fresh while somebody looks.
 //!
 //! GitHub is asked about a folder at most every two minutes, and only while a client is
-//! connected. Pull requests that are merged or closed are final and never asked again.
+//! connected or its agent is to be woken, see [`wake`]. Pull requests that are merged or closed are final and never asked again.
 
-use super::{gitwork, trust, workspace};
+use super::{gitwork, trust, wake, workspace};
 use crate::util::lock;
 use crate::{App, Shared, hub::ClientId};
 use rustycrew_git::Repo;
@@ -50,18 +50,22 @@ pub fn watch_pull_requests(app: &Shared) {
 
 async fn run(app: Weak<App>) {
     let mut asked: HashMap<String, Instant> = HashMap::new();
+    let mut listened: HashMap<String, Instant> = HashMap::new();
     loop {
         tokio::time::sleep(TICK).await;
         let Some(app) = app.upgrade() else { return };
-        if somebody_looks(&app) {
-            look(&app, &mut asked).await;
-        }
+        look(&app, &mut asked).await;
+        wake::look(&app, &mut listened).await;
     }
 }
 
 /// One pass: the folders whose pull request may still change and that were not asked
 /// about lately, the ones asked about longest ago first.
 async fn look(app: &Shared, asked: &mut HashMap<String, Instant>) {
+    let is_seen = somebody_looks(app);
+    let Ok(settings) = app.store.settings().await else {
+        return;
+    };
     let Ok(threads) = app.store.threads(false).await else {
         return;
     };
@@ -78,7 +82,8 @@ async fn look(app: &Shared, asked: &mut HashMap<String, Instant>) {
         let state = thread.pull_request.as_ref().map(|pr| pr.state);
         let final_state = matches!(state, Some(PrState::Merged | PrState::Closed));
         let stale = now - thread.last_activity_at > STALE_AFTER_MS;
-        let watched = !final_state
+        let watched = (is_seen || thread.watches_pull_request(&settings))
+            && !final_state
             && !stale
             && thread.settled_at.is_none()
             && !workspace::is_pending(&thread.workspace, project)

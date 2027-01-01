@@ -66,11 +66,9 @@ pub fn may_act_on(own: &RunConfig, target: &Thread) -> Result<(), ToolError> {
     Ok(())
 }
 
-/// The thread whose agent started this one, at once or through a schedule it made.
+/// See [`Thread::creator`].
 pub fn creator(thread: &Thread) -> Option<&ThreadId> {
-    let origin = thread.origin.as_ref()?;
-    matches!(origin.kind, OriginKind::Delegate | OriginKind::Schedule)
-        .then_some(origin.thread_id.as_ref())?
+    thread.creator()
 }
 
 /// How many threads of delegation lie above `thread`. A thread a person started is 0.

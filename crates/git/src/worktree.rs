@@ -43,8 +43,10 @@ impl Repo {
         let start = self.base_commit(base).await?;
         let lock = self.worktrees_lock().await;
         let _alone = lock.write().await;
+        let was_listed = self.is_listed(path).await;
         let added = self
-            .git()
+            .git_with_own_hooks()
+            .await
             .args(["worktree", "add", "--quiet", "--no-track", "-b", branch])
             .arg("--")
             .arg(path)
@@ -54,12 +56,39 @@ impl Repo {
             .await;
         if let Err(error) = added {
             // A failing post-checkout hook comes after a complete checkout.
-            if !self.is_listed(path).await {
+            if was_listed || !self.is_listed(path).await {
                 self.remove_new_branch(branch, &start).await;
                 return Err(error);
             }
             tracing::warn!(%error, "the worktree was created but a hook failed");
         }
+        self.open_worktree(path).await
+    }
+
+    /// A new worktree at the current commit, on no branch, for the work of somebody else. No hook
+    /// runs: the current branch may already be such work.
+    pub(crate) async fn worktree_add_detached(&self, path: &Path) -> Result<Self> {
+        let Some(start) = self.head().await? else {
+            return invalid(
+                "This repository has no commit yet. A worktree needs one to start from.",
+            );
+        };
+        let lock = self.worktrees_lock().await;
+        let _alone = lock.write().await;
+        let added = self
+            .git()
+            .args(["worktree", "add", "--quiet", "--detach", "--"])
+            .arg(path)
+            .arg(start)
+            .without_hooks(&self.git_dir)
+            .timeout(SLOW)
+            .stdout()
+            .await;
+        added?;
+        self.open_worktree(path).await
+    }
+
+    async fn open_worktree(&self, path: &Path) -> Result<Self> {
         let root = path.join(path_of(&self.prefix));
         // The folder may not exist at that commit.
         tokio::fs::create_dir_all(&root).await?;
@@ -71,13 +100,18 @@ impl Repo {
     /// Whoever adds or removes a worktree works alone in the repository: git reads the files of
     /// all the others meanwhile, and fails when one of them is only half there.
     pub(crate) async fn worktrees_lock(&self) -> Arc<RwLock<()>> {
+        crate::checkpoint::tree_lock(&self.common_dir().await)
+    }
+
+    /// The git folder that all worktrees share, resolved.
+    pub(crate) async fn common_dir(&self) -> PathBuf {
         // Only a linked worktree has this file. Its path is relative to the folder it is in.
         let common = tokio::fs::read_to_string(self.git_dir.join("commondir")).await;
         let shared = match common {
             Ok(common) => self.git_dir.join(common.trim_end_matches(['\r', '\n'])),
             Err(_) => self.git_dir.clone(),
         };
-        crate::checkpoint::tree_lock(&resolve(&shared))
+        resolve(&shared)
     }
 
     /// Resolves a branch name, local first, or any other revision.
@@ -105,6 +139,7 @@ impl Repo {
     async fn remove_new_branch(&self, branch: &str, start: &str) {
         let removed = self
             .git()
+            .without_hooks(&self.git_dir)
             .args(["update-ref", "-d"])
             .arg(format!("refs/heads/{branch}"))
             .arg(start)

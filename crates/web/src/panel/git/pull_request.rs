@@ -1,5 +1,6 @@
 //! A pull request in the right panel: its state, text, checks and comments.
 
+use super::act::{Act, Actions, Answer, Obstacle, Watch};
 use super::checks::{self, Checks};
 use super::comments::Comments;
 use crate::app::use_app;
@@ -145,7 +146,8 @@ fn follow(thread_id: ThreadId, number: u64) -> Request {
 /// One pull request of the repository of a thread.
 #[component]
 pub fn PullRequestPanel(thread_id: ThreadId, number: u64) -> impl IntoView {
-    let request = follow(thread_id, number);
+    let request = follow(thread_id.clone(), number);
+    let act = Act::new(thread_id, number, request.again);
     let retry = move |_| request.again.update(|times| *times += 1);
     let detail = move || {
         request.found.with(|found| match found {
@@ -155,13 +157,15 @@ pub fn PullRequestPanel(thread_id: ThreadId, number: u64) -> impl IntoView {
     };
     // The scrolled box outlives what is in it, and keeps its place.
     let is_known = Memo::new(move |_| detail().is_some());
+    let detail = Signal::derive(detail);
     move || {
         if is_known.get() {
             return view! {
                 <ScrollFade class="request-scroll">
-                    {move || detail().map(|detail| view! {
-                        <Detail detail asking=request.asking on_refresh=retry/>
+                    {move || detail.get().map(|detail| view! {
+                        <Detail act detail asking=request.asking on_refresh=retry/>
                     })}
+                    <Answer act detail/>
                 </ScrollFade>
             }
             .into_any();
@@ -198,12 +202,14 @@ pub fn PullRequestPanel(thread_id: ThreadId, number: u64) -> impl IntoView {
 
 #[component]
 fn Detail(
+    act: Act,
     detail: PrDetail,
     asking: RwSignal<bool>,
     #[prop(into)] on_refresh: Callback<web_sys::MouseEvent>,
 ) -> impl IntoView {
     let review = review_of(&detail);
     let conflicts = is_open(detail.pr.state) && detail.mergeable == Mergeable::Conflicting;
+    let known = detail.clone();
     let PrDetail {
         pr,
         author,
@@ -242,13 +248,16 @@ fn Detail(
                             class=button_classes(Kind::Outline, Size::Xs)
                             href=pr.url.clone() target="_blank" rel="noopener noreferrer"
                         ><Glyph icon=Icon::ExternalLink/>{t!("Open in browser", "Ouvrir dans le navigateur")}</a>
+                        <Actions act detail=known.clone()/>
                         <IconButton
                             icon=Icon::RefreshCw label={t!("Refresh", "Actualiser")} size=Size::Xs disabled=asking
                             on:click=move |event| on_refresh.run(event)
                         />
                     </div>
+                    <Obstacle act detail=known/>
                 </header>
                 <Facts review reviewers labels/>
+                <Watch act state=pr.state outside=detail.outside/>
                 <section>
                     <h3>{t!("Description", "Description")}</h3>
                     {if body.trim().is_empty() {
@@ -295,11 +304,11 @@ fn Facts(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use rustycrew_proto::{CheckState, PullRequest};
 
-    fn detail(state: PrState, review: ReviewDecision, reviewers: &[&str]) -> PrDetail {
+    pub fn detail(state: PrState, review: ReviewDecision, reviewers: &[&str]) -> PrDetail {
         PrDetail {
             pr: PullRequest {
                 number: 1,
@@ -323,6 +332,11 @@ mod tests {
             additions: 0,
             deletions: 0,
             truncated: false,
+            head_sha: String::new(),
+            merge_methods: Vec::new(),
+            own: false,
+            outside: false,
+            from_fork: false,
         }
     }
 

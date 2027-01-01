@@ -78,6 +78,7 @@ async fn saving_a_thread_again_keeps_its_history_and_session() {
     changed.settled_at = Some(2);
     changed.unsettled_at = Some(3);
     changed.auto_settle = false;
+    changed.watch_pull_request = Some(false);
     changed.snoozed_until = Some(SNOOZE_FOREVER);
     changed.snoozed_at = Some(4);
     changed.woke_at = Some(5);

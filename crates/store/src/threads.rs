@@ -62,6 +62,7 @@ struct Extra {
     auto_resume: Option<AutoResume>,
     restart_resumed: bool,
     stop_asked: bool,
+    watch_pull_request: Option<bool>,
 }
 
 impl Extra {
@@ -86,6 +87,7 @@ impl Extra {
             auto_resume: thread.auto_resume.clone(),
             restart_resumed: thread.restart_resumed,
             stop_asked: thread.stop_asked,
+            watch_pull_request: thread.watch_pull_request,
         }
     }
 }
@@ -161,6 +163,7 @@ impl ThreadRow {
             auto_resume: extra.auto_resume,
             restart_resumed: extra.restart_resumed,
             stop_asked: extra.stop_asked,
+            watch_pull_request: extra.watch_pull_request,
             queue_paused: self.queue_paused,
             pull_request: data.pull_request,
             context: data.context,

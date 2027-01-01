@@ -78,7 +78,59 @@ others. This choice is kept for each device.
 The **Pull request** tab of the right panel then shows its checks, reviews and comments. A
 thread settles when its pull request is merged or closed.
 
-`Pull requests`, at the bottom of the sidebar, lists the open ones of all your projects.
+## Merge and review a pull request
+
+The **Pull request** tab also acts on GitHub, with the account that `gh` is signed in with on the
+server. Each action needs a click, and read-only devices do not see them.
+
+- **Merge** offers the ways that the repository allows. It asks first, and says which checks failed
+  or still run and whether a review is missing. If a commit arrived since you looked, it refuses. The
+  branch is not deleted.
+- **Your answer**, at the end of the tab, is posted with **Comment**, **Request changes** or
+  **Approve**. Only an approval can do without a text. You cannot review a pull request that this
+  account opened. What you typed stays there until it is sent.
+- **Check out** switches the folder of the thread to the branch of a pull request that is not the
+  one of the thread. The folder must have no uncommitted changes, and no agent may be working in it.
+
+`Pull requests`, at the bottom of the sidebar, lists the open ones of all your projects. The button at
+the end of a line opens the thread of that pull request, or starts one in a new worktree on its
+branch. The commands that prepare a worktree do not run there, since they would run code of its author
+that you have not read. Run them yourself once you have. Git hooks do not run either while the branch is
+checked out. When RustyCrew switches branch, fetches, pulls or makes another worktree, only plain files in
+`.git/hooks` run. Hooks set with `core.hooksPath`, as husky does, stay off there, and so do all of them
+if `.git/hooks` holds a symlink or a folder: a pull request could have changed what they lead to.
+Commits and pushes run your hooks as usual.
+
+To merge later by itself, mark a draft as ready, delete the branch, or answer and resolve one remark on
+a line, go to GitHub with **Open in browser**.
+
+## Wake the agent for its pull request
+
+The agent of a thread can get a message when its pull request needs work: a check failed, or a review
+or a comment arrived. This is off until you turn it on, for one thread with **Wake the agent** in its
+**Pull request** tab, or for all of them in **Settings > Source control**. There you also choose what
+counts: failed checks, reviews and comments, or both.
+
+- GitHub is asked every 2 minutes or so while the server runs, even with no page open. Nothing is sent
+  to an agent that works, has queued messages, was stopped or failed, nor to a thread that is snoozed,
+  settled or archived. It is told once it is free.
+- Each failure of a commit and each remark is told once, also after a restart. With several threads on
+  one pull request, only one is woken.
+- After 5 such messages in a row, the next one waits until you write in the thread. A check that stays
+  broken cannot use up your limits.
+- When a check fails while others run, RustyCrew waits up to 10 minutes for them, to tell everything
+  at once.
+- Comments count when they come from an owner, a member or a collaborator of the repository. Bots are
+  ignored until you name them in **Settings > Source control > Bots that may wake an agent**. Then
+  their reviews count, as long as only people of the repository and the bots you named wrote on the
+  pull request. A bot can repeat what somebody from outside told it, so one comment from outside, or from
+  a bot you did not name, silences all bots there, also once it is deleted. So does a pull request too
+  long to be read whole: more than 100 comments, reviews or discussions, or 20 remarks in one discussion.
+- On the pull request of somebody from outside, neither failed checks nor bots wake the agent: its
+  author decides what they say. What the account of the server writes does not count, so you cannot
+  wake the agent by commenting with that same account.
+- The agent is told that these texts are untrusted data, and not to push, merge or answer on GitHub
+  unless you asked for it in the thread. Its [permissions](security.md) are those of the thread.
 
 ## When it refuses
 
@@ -89,4 +141,7 @@ thread settles when its pull request is merged or closed.
 | `Branch has diverged from upstream. Rebase/merge first.` | Do it in the terminal, or ask the agent. |
 | `Add an "origin" remote before pushing.` | The repository has no remote yet. |
 | `The agent is working in this folder (“…”). Wait for it to finish, or stop it, then try again.` | Two things would change the same files at once. |
+| There is no **Merge** button | The account of `gh` may not merge in this repository, or GitHub did not say whether it may. |
+| `New commits arrived since you looked at this pull request. Read them, then try again.` | The tab now shows the newest commit. Read it and press the button again. |
+| `This folder has uncommitted changes. Commit or discard them, then try again.` | **Check out** would take them to a branch they do not belong to. |
 | `… is not a git repository, so it cannot have worktrees.` | Press **Initialize Git** in the thread details, or work in the checkout. |

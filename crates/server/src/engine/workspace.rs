@@ -159,6 +159,13 @@ fn numbered(name: &str, number: u32) -> String {
     }
 }
 
+/// The first of these folders that is not there.
+pub(super) fn free_folder(parent: &Path, name: &str) -> Option<PathBuf> {
+    (1..=MAX_SUFFIX)
+        .map(|number| parent.join(numbered(name, number)))
+        .find(|path| path.symlink_metadata().is_err())
+}
+
 /// Where a detached HEAD stands.
 async fn head_commit(repo: &Repo) -> Option<String> {
     let commits = repo.commits(1).await.unwrap_or_default();
@@ -253,7 +260,7 @@ pub(super) async fn create(
     ))
 }
 
-fn worktree_root(settings: &Settings, default: PathBuf) -> Result<PathBuf, String> {
+pub(super) fn worktree_root(settings: &Settings, default: PathBuf) -> Result<PathBuf, String> {
     let root = settings.worktree_root.trim();
     if root.is_empty() {
         return Ok(std::path::absolute(&default).unwrap_or(default));

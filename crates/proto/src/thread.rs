@@ -172,6 +172,10 @@ pub struct Thread {
     /// Queued messages wait for the user, e.g. after Stop or a restart.
     pub queue_paused: bool,
     pub pull_request: Option<PullRequest>,
+    /// Whether failed checks and reviews of the pull request start a turn. `None` follows
+    /// [`Settings::watch_pull_requests`].
+    #[serde(default)]
+    pub watch_pull_request: Option<bool>,
     pub context: Option<ContextUsage>,
 }
 
@@ -219,6 +223,7 @@ impl Thread {
             subagent_count: 0,
             queue_paused: false,
             pull_request: None,
+            watch_pull_request: None,
             context: None,
         }
     }
@@ -270,6 +275,27 @@ impl Thread {
     /// Back from a snooze, and the user has not looked yet.
     pub fn has_woken(&self) -> bool {
         !self.is_snoozed() && self.unseen(self.woke_at)
+    }
+
+    /// The thread whose agent started this one, at once or through a schedule it made.
+    pub fn creator(&self) -> Option<&ThreadId> {
+        let origin = self.origin.as_ref()?;
+        matches!(origin.kind, OriginKind::Delegate | OriginKind::Schedule)
+            .then_some(origin.thread_id.as_ref())?
+    }
+
+    /// What [`Self::watches_pull_request`] says when nothing was chosen for this thread. Work
+    /// that an agent gave away is for that agent to follow.
+    pub fn watches_by_default(&self, settings: &Settings) -> bool {
+        settings.watch_pull_requests && self.creator().is_none()
+    }
+
+    /// Whether failed checks and reviews of the pull request start a turn here.
+    pub fn watches_pull_request(&self, settings: &Settings) -> bool {
+        (settings.wake_on_checks || settings.wake_on_reviews)
+            && self
+                .watch_pull_request
+                .unwrap_or_else(|| self.watches_by_default(settings))
     }
 
     /// The agent works, or something it started still does.
@@ -443,6 +469,33 @@ mod tests {
             workspace,
             created_at,
         )
+    }
+
+    #[test]
+    fn a_thread_follows_the_settings_until_it_says_otherwise() {
+        let mut thread = thread("t", 1);
+        let mut settings = Settings::default();
+        assert!(!thread.watches_pull_request(&settings));
+        thread.watch_pull_request = Some(true);
+        assert!(thread.watches_pull_request(&settings));
+        settings.watch_pull_requests = true;
+        thread.watch_pull_request = Some(false);
+        assert!(!thread.watches_pull_request(&settings));
+        thread.watch_pull_request = None;
+        assert!(thread.watches_pull_request(&settings));
+        // Work of another agent is not followed unless it is chosen.
+        thread.origin = Some(ThreadOrigin {
+            kind: OriginKind::Delegate,
+            thread_id: Some("lead".into()),
+        });
+        assert!(!thread.watches_pull_request(&settings));
+        thread.watch_pull_request = Some(true);
+        assert!(thread.watches_pull_request(&settings));
+        // With nothing left to be told about, nobody is woken.
+        settings.wake_on_checks = false;
+        assert!(thread.watches_pull_request(&settings));
+        settings.wake_on_reviews = false;
+        assert!(!thread.watches_pull_request(&settings));
     }
 
     #[test]

@@ -131,6 +131,9 @@ async fn bad_settings_are_refused_and_change_nothing() {
     type Change = Box<dyn Fn(&mut Settings)>;
     let bad: Vec<Change> = vec![
         Box::new(|s| s.branch_prefix = "bad prefix/".into()),
+        Box::new(|s| s.wake_bots = vec!["rabbit".into(), "two words".into()]),
+        Box::new(|s| s.wake_bots = vec![String::new()]),
+        Box::new(|s| s.wake_bots = vec!["a".into(); MAX_BOTS + 1]),
         Box::new(|s| s.default_config.agent = "nobody".into()),
         Box::new(|s| s.default_config.agent = "claude".into()),
         Box::new(|s| s.settle_after_days = 99_999),
@@ -219,6 +222,49 @@ fn every_call_is_in_the_right_class() {
             since: 0,
             utc_offset_minutes: 0,
             bucket: UsageBucket::default(),
+        }
+        .into_call()
+    ));
+    // Speak on GitHub in the name of the person, or change files.
+    let (number, head) = (1, String::new);
+    assert!(needs_full(
+        PrMerge {
+            thread_id: id(),
+            number,
+            method: MergeMethod::Merge,
+            head: head()
+        }
+        .into_call()
+    ));
+    assert!(needs_full(
+        PrCommentAdd {
+            thread_id: id(),
+            number,
+            body: String::new()
+        }
+        .into_call()
+    ));
+    assert!(needs_full(
+        PrReviewAdd {
+            thread_id: id(),
+            number,
+            verdict: PrVerdict::Approve,
+            body: String::new(),
+            head: head()
+        }
+        .into_call()
+    ));
+    assert!(needs_full(
+        PrCheckout {
+            thread_id: id(),
+            number
+        }
+        .into_call()
+    ));
+    assert!(needs_full(
+        PrThread {
+            project_id: project(),
+            number
         }
         .into_call()
     ));

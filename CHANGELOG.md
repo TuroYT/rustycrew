@@ -6,6 +6,12 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Merge, comment, approve or request changes on a GitHub pull request from its tab, check out its
+  branch, and start a thread on any pull request of the list. A thread can also wake its agent when a
+  check fails or a review arrives: off until you turn it on.
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

@@ -243,6 +243,18 @@ entries! {
     GIT_WRITER = SourceControl, "writer",
         ("Who writes them", "Qui les rédige"),
         ("An agent names new threads and drafts commit messages and pull requests. Without one, Claude Code names its threads with Haiku, other threads keep their first words, and messages come from the file names.", "Un agent nomme les nouveaux fils et prépare les messages de commit et les pull requests. Sans lui, Claude Code nomme ses fils avec Haiku, les autres gardent leurs premiers mots, et les messages viennent des noms de fichiers.");
+    WATCH_PULL_REQUESTS = SourceControl, "watch-pull-requests",
+        ("Wake agents for their pull request", "Réveiller les agents pour leur pull request"),
+        ("The agent of a thread gets a message when its pull request needs work. Each such turn uses your agent's limits. A thread can choose otherwise in its Pull request tab, and threads started by an agent are left out.", "L’agent d’un fil reçoit un message quand sa pull request demande du travail. Chaque tour lancé ainsi consomme les limites de votre agent. Un fil peut choisir autrement dans son onglet Pull request, et les fils lancés par un agent sont laissés de côté.");
+    WAKE_ON_CHECKS = SourceControl, "wake-on-checks",
+        ("Wake on failed checks", "Réveiller quand une vérification échoue"),
+        ("Applies to the threads that are woken for their pull request. Pull requests of outsiders are left out.", "S’applique aux fils réveillés pour leur pull request. Les pull requests de personnes extérieures sont laissées de côté.");
+    WAKE_ON_REVIEWS = SourceControl, "wake-on-reviews",
+        ("Wake on reviews and comments", "Réveiller pour les relectures et commentaires"),
+        ("From owners, members and collaborators of the repository, and from the bots you name below. What the GitHub account of the server writes does not count.", "Ceux des propriétaires, membres et collaborateurs du dépôt, et des robots que vous nommez ci-dessous. Ce qu’écrit le compte GitHub du serveur ne compte pas.");
+    WAKE_BOTS = SourceControl, "wake-bots",
+        ("Bots that may wake an agent", "Robots qui peuvent réveiller un agent"),
+        ("Names of their GitHub accounts, with commas between them. Their reviews are then read by your agents, except on pull requests where an outsider or another bot wrote. Empty ignores all bots.", "Noms de leurs comptes GitHub, séparés par des virgules. Vos agents lisent alors leurs relectures, sauf sur les pull requests où une personne extérieure ou un autre robot a écrit. Vide : tous les robots sont ignorés.");
     GIT_BRANCH_PREFIX = Worktrees, "branch-prefix",
         ("Branch prefix", "Préfixe des branches"),
         ("Put before the name of the branches that threads create.", "Placé devant le nom des branches créées par les fils.");

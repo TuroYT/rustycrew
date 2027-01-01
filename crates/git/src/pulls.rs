@@ -12,8 +12,9 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-const DETAIL_FIELDS: &str = "number,url,title,state,isDraft,baseRefName,headRefName,statusCheckRollup,author,body,mergeable,reviewDecision,reviewRequests,latestReviews,labels,comments,additions,deletions,changedFiles";
-const LIST_FIELDS: &str = "number,title,state,url,headRefName,author,updatedAt,isDraft";
+const DETAIL_FIELDS: &str = "number,url,title,state,isDraft,baseRefName,headRefName,statusCheckRollup,author,body,mergeable,reviewDecision,reviewRequests,latestReviews,labels,comments,additions,deletions,changedFiles,headRefOid,isCrossRepository";
+const LIST_FIELDS: &str =
+    "number,title,state,url,headRefName,author,updatedAt,isDraft,isCrossRepository";
 const BRANCH_FIELDS: &str = "number,headRefName,isDraft";
 
 /// Longest body of a pull request kept, in bytes.
@@ -98,6 +99,8 @@ struct Extra {
     additions: u32,
     deletions: u32,
     changed_files: u32,
+    head_ref_oid: String,
+    is_cross_repository: bool,
 }
 
 #[derive(Deserialize)]
@@ -116,6 +119,8 @@ struct Listed {
     updated_at: Option<String>,
     #[serde(default)]
     is_draft: bool,
+    #[serde(default)]
+    is_cross_repository: bool,
 }
 
 impl Repo {
@@ -139,6 +144,9 @@ impl Repo {
                 Ok(told) => {
                     detail.comments = told.comments;
                     detail.truncated |= told.truncated;
+                    detail.merge_methods = told.merge_methods;
+                    detail.own = told.own;
+                    detail.outside = told.outside;
                 }
                 // The comments `gh` gave are still worth showing.
                 Err(error) => detail.reviews_error = Some(error.to_string()),
@@ -299,7 +307,7 @@ impl Repo {
     }
 }
 
-fn is_missing(stderr: &str) -> bool {
+pub(crate) fn is_missing(stderr: &str) -> bool {
     [
         "no pull requests found",
         "no git remotes found",
@@ -335,10 +343,11 @@ fn summary(pr: Listed) -> PrSummary {
         head: pr.head_ref_name,
         author: pr.author.map(|author| author.login).unwrap_or_default(),
         updated_at: pr.updated_at.as_deref().and_then(parse_time),
+        from_fork: pr.is_cross_repository,
     }
 }
 
-fn state_of(state: &str, draft: bool) -> PrState {
+pub(crate) fn state_of(state: &str, draft: bool) -> PrState {
     match state {
         "MERGED" => PrState::Merged,
         "CLOSED" => PrState::Closed,
@@ -406,6 +415,11 @@ fn read_detail(json: &[u8]) -> Result<PrDetail> {
         additions: extra.additions,
         deletions: extra.deletions,
         truncated: told.truncated || older > 0 || body.len() > MAX_BODY,
+        head_sha: extra.head_ref_oid,
+        merge_methods: Vec::new(),
+        own: false,
+        outside: false,
+        from_fork: extra.is_cross_repository,
     })
 }
 

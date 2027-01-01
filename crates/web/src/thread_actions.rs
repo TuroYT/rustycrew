@@ -40,6 +40,7 @@ fn put_back(app: App, before: &Thread) {
             settled_at: before.settled_at,
             unsettled_at: before.unsettled_at,
             auto_settle: before.auto_settle,
+            watch_pull_request: before.watch_pull_request,
             snoozed_until: before.snoozed_until,
             snoozed_at: before.snoozed_at,
             woke_at: before.woke_at,
@@ -605,6 +606,21 @@ pub fn rename(app: App, id: &ThreadId) {
 pub fn copy_link(app: App, id: &ThreadId) {
     let link = app.link_to(Route::Thread(id.clone()));
     copy(app, link, common::LINK.get());
+}
+
+/// Whether failed checks and reviews of its pull request wake its agent. `None` follows the
+/// settings.
+pub fn watch_pull_request(app: App, id: &ThreadId, chosen: Option<bool>) {
+    let patch = ThreadPatch {
+        watch_pull_request: Some(chosen),
+        ..ThreadPatch::default()
+    };
+    let failed = t!(
+        "Could not change what wakes the agent",
+        "Impossible de modifier ce qui réveille l’agent"
+    );
+    let threads = threads(app, std::slice::from_ref(id));
+    change(app, threads, patch, failed, |_| {});
 }
 
 /// Restarts the agent of a thread. Asks only when something would be interrupted.

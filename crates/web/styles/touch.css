@@ -204,6 +204,15 @@
     min-width: 2.75rem;
     min-height: 2.75rem;
   }
+  /* Pull requests */
+  .request-links .button,
+  .pr-list .button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .pr-line {
+    min-height: 2.75rem;
+  }
   .settings-search-clear {
     width: 2.75rem;
     height: 2.75rem;

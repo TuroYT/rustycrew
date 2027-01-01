@@ -41,6 +41,32 @@ pub enum CheckStatus {
     Unknown,
 }
 
+/// How the commits of a pull request get into its base branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeMethod {
+    Merge,
+    Squash,
+    Rebase,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// What a review says. One that only comments is a [`crate::rpc::PrCommentAdd`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrVerdict {
+    Approve,
+    RequestChanges,
+    /// From a newer peer. Cannot be sent.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// Most characters of a comment or a review: what GitHub takes.
+pub const MAX_PR_TEXT: usize = 65_536;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrCheck {
     pub name: String,
@@ -103,6 +129,23 @@ pub struct PrDetail {
     pub deletions: u32,
     /// The body or a comment was cut to a size a screen can show, or older comments left out.
     pub truncated: bool,
+    /// The newest commit, which a merge or a review is about. Empty when unknown.
+    #[serde(default)]
+    pub head_sha: String,
+    /// The ways the account of `gh` may merge it, the usual one first. Empty when it may not,
+    /// or when that is unknown.
+    #[serde(default)]
+    pub merge_methods: Vec<MergeMethod>,
+    /// Opened by the account of `gh`: GitHub does not let it approve its own work.
+    #[serde(default)]
+    pub own: bool,
+    /// Opened by somebody who is neither owner, member nor collaborator of the repository, nor
+    /// the account of `gh`. Its checks and bots wake no agent.
+    #[serde(default)]
+    pub outside: bool,
+    /// Its branch is in the copy of somebody else.
+    #[serde(default)]
+    pub from_fork: bool,
 }
 
 /// A line of the pull request list.
@@ -115,6 +158,9 @@ pub struct PrSummary {
     pub head: String,
     pub author: String,
     pub updated_at: Option<Millis>,
+    /// Its branch is in the copy of somebody else.
+    #[serde(default)]
+    pub from_fork: bool,
 }
 
 #[cfg(test)]
