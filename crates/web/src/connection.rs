@@ -330,7 +330,7 @@ fn Barred(name: Signal<String>) -> impl IntoView {
     view! {
         <Standalone title=Signal::derive(move || tf!("{} is closed to browsers through Connect", "{} refuse les navigateurs via Connect", name.get()))>
             <p class="muted">
-                {t!("Its settings say so. The Android app and your own network still reach it. To let browsers in, run this on it:", "Ses réglages le demandent. L’application Android et votre réseau y accèdent toujours. Pour laisser entrer les navigateurs, lancez ceci dessus :")}
+                {t!("Its settings say so. The app and your own network still reach it. To let browsers in, run this on it:", "Ses réglages le demandent. L’application et votre réseau y accèdent toujours. Pour laisser entrer les navigateurs, lancez ceci dessus :")}
             </p>
             // not translated
             <pre class="command">"rustycrew connect browsers full"</pre>

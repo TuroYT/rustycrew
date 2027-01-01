@@ -16,7 +16,11 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
 
-pub(crate) const AGENT: &str = concat!("rustycrew-android/", env!("CARGO_PKG_VERSION"));
+pub(crate) const AGENT: &str = if cfg!(target_os = "ios") {
+    concat!("rustycrew-ios/", env!("CARGO_PKG_VERSION"))
+} else {
+    concat!("rustycrew-android/", env!("CARGO_PKG_VERSION"))
+};
 /// Enough for 500 machines, the most that an account can have.
 const MAX_ANSWER: usize = 1024 * 1024;
 

@@ -1,5 +1,5 @@
-//! The Android app around the page: the machine switcher, the edges of the screen, the back
-//! gesture and files. See `docs/ANDROID.md`.
+//! The app around the page, on Android and on iOS: the machine switcher, the edges of the screen,
+//! the back gesture and files. See `docs/ANDROID.md` and `docs/IOS.md`.
 //!
 //! The app gives the page an object named `rustycrewShell`. Binary messages go to the core and
 //! are those of [`frames`]. Text ones are JSON for the shell, [`ToShell`] and [`ToPage`].
@@ -28,6 +28,8 @@ use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::MessageEvent;
 
 const OBJECT: &str = "rustycrewShell";
+/// Field of the object that names the system. The shell of Android has none.
+const SYSTEM: &str = "system";
 /// Holds the key of the machine whose page this is. The shell adds it.
 const MACHINE: &str = "meta[name=rustycrew-machine]";
 
@@ -125,9 +127,27 @@ pub struct Machines {
     pub list: Vec<Machine>,
 }
 
+/// What the app runs on. Apple lets an app do less than Android does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum System {
+    #[default]
+    Android,
+    Ios,
+}
+
+impl System {
+    fn named(name: Option<&str>) -> Self {
+        match name {
+            Some("ios") => Self::Ios,
+            _ => Self::Android,
+        }
+    }
+}
+
 /// The app around this page.
 #[derive(Clone, Copy)]
 pub struct Phone {
+    pub system: System,
     shell: StoredValue<JsValue, LocalStorage>,
     pub machines: RwSignal<Machines>,
     /// The address of the machine that answered.
@@ -210,7 +230,10 @@ pub fn start() -> Option<Native> {
     if let Some(machine) = machine.and_then(|meta| meta.get_attribute("content")) {
         storage::use_scope(&machine);
     }
+    let system = js_sys::Reflect::get(&shell, &SYSTEM.into()).ok();
+    let system = system.and_then(|name| name.as_string());
     let phone = Phone {
+        system: System::named(system.as_deref()),
         shell: StoredValue::new_local(shell.clone()),
         machines: RwSignal::new(Machines::default()),
         address: RwSignal::new(String::new()),
@@ -406,6 +429,14 @@ mod tests {
             serde_json::from_str::<ToPage>(r#"{"type":"open","thread":"t"}"#).unwrap(),
             ToPage::Open { thread: "t".into() }
         );
+    }
+
+    #[test]
+    fn a_shell_that_names_no_known_system_is_the_one_of_android() {
+        assert_eq!(System::named(Some("ios")), System::Ios);
+        for other in [None, Some(""), Some("iOS"), Some("android")] {
+            assert_eq!(System::named(other), System::Android, "{other:?}");
+        }
     }
 
     #[test]

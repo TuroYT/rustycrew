@@ -1,0 +1,4 @@
+NSCameraUsageDescription = "Pour scanner le code d’association, et prendre une photo pour un message.";
+NSMicrophoneUsageDescription = "Pour dicter un message.";
+NSFaceIDUsageDescription = "Pour déverrouiller RustyCrew, si vous activez son verrouillage.";
+NSLocalNetworkUsageDescription = "Pour joindre vos machines sur votre propre réseau.";

@@ -1,0 +1,7 @@
+// The name of the app, of its extension and of the folder that they share come from this one.
+// Apple gives a name to one team only: another team puts its own in Signing.local.xcconfig, which
+// git ignores, next to DEVELOPMENT_TEAM.
+RUSTYCREW_ID = app.rustycrew
+
+#include "Generated/Version.xcconfig"
+#include? "Signing.local.xcconfig"

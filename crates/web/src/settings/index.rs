@@ -3,6 +3,7 @@
 //! A row takes its title, its description and its anchor from here, so the search and the
 //! page cannot disagree. Rows that exist once per agent, project or device are not listed.
 
+use crate::phone::System;
 use crate::router::Section;
 use rustycrew_i18n::{Text, text};
 
@@ -130,6 +131,16 @@ entries! {
     APP_VERSION = General, "app-version",
         ("Version of the app", "Version de l’application"),
         ("The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree.", "Le bouton demande à GitHub s’il en existe une plus récente. Rien n’est demandé avant que vous appuyiez, et rien n’est installé sans votre accord.");
+
+    IOS_NOTICES = General, "ios-notices",
+        ("Notifications on iPhone and iPad", "Notifications sur iPhone et iPad"),
+        ("This app shows news of your threads only while it is open. Apple passes notifications on to a closed app only if its maker has a paid developer account, which RustyCrew does not have.", "Cette application ne donne des nouvelles de vos fils que lorsqu’elle est ouverte. Apple ne transmet des notifications à une application fermée que si son éditeur a un compte développeur payant, ce que RustyCrew n’a pas.");
+    IOS_LOCK = General, "ios-lock",
+        ("App lock", "Verrouillage de l’application"),
+        ("Ask for Face ID, Touch ID or the passcode of this device when RustyCrew opens, and after a minute away from it.", "Demander Face ID, Touch ID ou le code de cet appareil à l’ouverture de RustyCrew, et après une minute d’absence.");
+    IOS_VERSION = General, "ios-version",
+        ("Version of the app", "Version de l’application"),
+        ("On iPhone and iPad it does not update itself: build a newer one and install it over this one.", "Sur iPhone et iPad elle ne se met pas à jour seule : compilez une version plus récente et installez-la par-dessus.");
 
     MODE = Appearance, "mode",
         ("Color scheme", "Mode de couleur"),
@@ -286,6 +297,8 @@ entries! {
 
 /// Rows that only the Android app has.
 const OF_APP: [&Entry; 3] = [&APP_NOTICES, &APP_LOCK, &APP_VERSION];
+/// Rows that only the app for iPhone and iPad has.
+const OF_IOS: [&Entry; 3] = [&IOS_NOTICES, &IOS_LOCK, &IOS_VERSION];
 /// Rows that the app has only after a choice in another one.
 const HIDDEN_ROWS: [&Entry; 4] = [
     &APP_NOTICES_BLOCKED,
@@ -299,6 +312,12 @@ const OF_BROWSER: [&Entry; 2] = [&NOTIFICATIONS, &NOTIFY_WAITING];
 /// Rows that match `query`, the best first: a title that starts with the words, then any
 /// title, then a description or the name of the page. Every word must be found.
 pub fn search(query: &str, in_app: bool) -> Vec<&'static Entry> {
+    let system = crate::phone::get().map(|phone| phone.system);
+    find(query, in_app.then(|| system.unwrap_or_default()))
+}
+
+/// `around` is the system of the app around the page, `None` in a browser.
+fn find(query: &str, around: Option<System>) -> Vec<&'static Entry> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     if words.is_empty() {
         return Vec::new();
@@ -306,8 +325,12 @@ pub fn search(query: &str, in_app: bool) -> Vec<&'static Entry> {
     let mut found: Vec<(u8, &'static Entry)> = ALL
         .iter()
         .filter(|entry| {
-            let others = if in_app { &OF_BROWSER[..] } else { &OF_APP };
-            !others.contains(entry) && !HIDDEN_ROWS.contains(entry)
+            let others = match around {
+                None => [&OF_APP[..], &OF_IOS],
+                Some(System::Android) => [&OF_BROWSER[..], &OF_IOS],
+                Some(System::Ios) => [&OF_BROWSER[..], &OF_APP],
+            };
+            !others.iter().any(|rows| rows.contains(entry)) && !HIDDEN_ROWS.contains(entry)
         })
         .filter_map(|entry| {
             let title = entry.title.get().to_lowercase();
@@ -410,6 +433,24 @@ mod tests {
             (first(true), first(false)),
             ("app-notices", "notifications")
         );
+    }
+
+    #[test]
+    fn each_system_has_its_own_rows() {
+        let has = |around, entry: &Entry| {
+            let found = find(entry.title.get(), around);
+            found.iter().any(|row| row.id == entry.id)
+        };
+        let systems = [None, Some(System::Android), Some(System::Ios)];
+        for row in OF_APP {
+            assert_eq!(systems.map(|around| has(around, row)), [false, true, false]);
+        }
+        for row in OF_IOS {
+            assert_eq!(systems.map(|around| has(around, row)), [false, false, true]);
+        }
+        for row in OF_BROWSER {
+            assert_eq!(systems.map(|around| has(around, row)), [true, false, false]);
+        }
     }
 
     #[test]

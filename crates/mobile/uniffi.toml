@@ -3,3 +3,9 @@ package_name = "app.rustycrew.core"
 cdylib_name = "rustycrew_mobile"
 android = true
 generate_immutable_records = true
+
+[bindings.swift]
+module_name = "RustyCrewCore"
+ffi_module_name = "RustyCrewCoreFFI"
+ffi_module_filename = "module"
+generate_immutable_records = true

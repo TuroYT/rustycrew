@@ -7,6 +7,7 @@ All notable changes to this project are written here. The format follows
 ## [Unreleased]
 
 Not tried yet: the list of all machines in a real browser, with real machines.
+Not tried yet: the app for iPhone and iPad on a real device, with a real machine, a camera or Face ID.
 
 ### Added
 
@@ -47,6 +48,10 @@ Not tried yet: the list of all machines in a real browser, with real machines.
   has not approved the browser, refuses browsers or does not answer says so.
 - GitHub Copilot is listed with the other agents, through `copilot --acp`. It needs Copilot CLI
   installed and signed in. Tried with the fake agent only, not with the real program yet.
+- An app for iPhone and iPad with the same core and the same page as the Android app: pairing by QR code, link or
+  code, Connect, several machines, sharing from other apps, and a lock with Face ID. You build it
+  yourself on a Mac. It has no notifications, because Apple asks for a paid account for them:
+  [docs/IOS.md](docs/IOS.md).
 
 ### Changed
 

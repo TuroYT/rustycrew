@@ -73,6 +73,7 @@ terms and by the privacy settings of your OpenRouter account.
 | A browser on another machine, over HTTPS, for instance through Connect or `tailscale serve` | yes |
 | A browser on another machine, over plain `http://` | no: browsers give no microphone to such a page |
 | The Android app | yes, after Android asks you once |
+| The iPhone and iPad app | meant to, after iOS asks you once; not tried yet |
 | The desktop window | see below |
 
 The desktop window allows the microphone for its own pages. It uses the web view of the system:

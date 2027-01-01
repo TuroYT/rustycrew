@@ -31,7 +31,10 @@ is about the versions we compared, in December 2026.
 
 ## Not here
 
-- An app for iOS. There is [one for Android](pairing.md#with-the-android-app), which was tried on emulators only. Any phone can use the web page.
+- An app in the App Store. Ours for [iPhone and iPad](pairing.md#with-the-iphone-and-ipad-app) has to be built with
+  a Mac, was never used on a real device, and has no notifications. The one
+  [for Android](pairing.md#with-the-android-app) comes with each release, and was tried on emulators only. Any phone
+  can use the web page.
 - Access from anywhere through T3's cloud. In its place there is RustyCrew Connect, a relay that you
   host on a server of your own. [Tailscale or a reverse proxy](pairing.md) work as well.
 - In the [built-in browser](browser.md): recordings, cookies of your own browser, several profiles and a

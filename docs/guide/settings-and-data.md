@@ -60,6 +60,9 @@ This list is made from the program.
 | Machines |  |
 | App lock | Ask for the fingerprint, the face or the PIN of this phone when RustyCrew opens, and after a minute away from it. Notifications then leave out the command that an agent wants to run. |
 | Version of the app | The button asks GitHub for a newer one. Nothing is asked before you press it, and nothing is installed before you agree. |
+| Notifications on iPhone and iPad | This app shows news of your threads only while it is open. Apple passes notifications on to a closed app only if its maker has a paid developer account, which RustyCrew does not have. |
+| App lock | Ask for Face ID, Touch ID or the passcode of this device when RustyCrew opens, and after a minute away from it. |
+| Version of the app | On iPhone and iPad it does not update itself: build a newer one and install it over this one. |
 
 ### Appearance
 
