@@ -130,9 +130,8 @@ impl Actor {
                 "The worktree of this thread is not ready yet. Start the side conversation once it is.",
             );
         }
-        let mut config = source.config.clone().for_another_thread();
-        // It answers. What it may do without asking stays as in the thread.
-        config.plan = false;
+        // Plan mode too: beside a thread that only plans, nothing may be changed either.
+        let config = source.config.clone().for_another_thread();
         let side = Thread {
             origin: Some(ThreadOrigin {
                 kind: OriginKind::Side,

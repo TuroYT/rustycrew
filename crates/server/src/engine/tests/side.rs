@@ -126,14 +126,36 @@ async fn a_side_opened_early_hears_what_was_said_since() {
 #[tokio::test]
 async fn a_thread_where_nothing_was_said_can_have_a_side() {
     let world = World::new().await;
-    let mut new = world.options(AcceptEdits, None);
-    new.config.plan = true;
-    let id = world.create(new).await.unwrap().id;
+    let id = world
+        .create(world.options(AcceptEdits, None))
+        .await
+        .unwrap()
+        .id;
     let side = world.side(&id, Some("history")).await.unwrap();
     assert_eq!((side.config.mode, side.config.plan), (AcceptEdits, false));
     let answer = last(&world.settled(&side.id).await);
     assert!(answer.contains("<side_conversation>"), "{answer}");
     assert!(!answer.contains("<main_thread>"), "{answer}");
+}
+
+#[tokio::test]
+async fn beside_a_thread_that_plans_the_side_plans_too() {
+    let world = World::new().await;
+    for mode in [AcceptEdits, FullAccess] {
+        let mut new = world.options(mode, None);
+        new.config.plan = true;
+        let id = world.create(new).await.unwrap().id;
+        // Asked at once, or opened first and asked later.
+        let at_once = world.side(&id, Some("history")).await.unwrap();
+        let later = world.side(&id, None).await.unwrap();
+        assert_eq!((later.config.mode, later.config.plan), (mode, true));
+        world.send(&later.id, "history").await;
+        for side in [at_once.id, later.id] {
+            let turns = world.settled(&side).await.turns;
+            assert!(turns[0].config.plan, "{mode:?}");
+            assert_eq!(turns[0].config.mode, mode);
+        }
+    }
 }
 
 #[tokio::test]

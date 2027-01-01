@@ -104,8 +104,9 @@ side** over the words you select in an answer.
   goes to the agent there until you send it.
 - Closing the tab keeps the conversation. It is listed under **Side conversations** in the thread
   details. It is not in the list of threads nor in the search.
-- It works in the same folder as the thread, with the same permissions. An agent that may write files
-  can change them from there too, and no snapshot is taken: **Go back** does not undo those changes.
+- It works in the same folder as the thread, with the same permissions, and in plan mode if the
+  thread is. An agent that may write files can change them from there too, and no snapshot is taken:
+  **Go back** does not undo those changes.
 - It is archived, moved and deleted with its thread. It cannot be forked, and has no side
   conversation of its own.
 
