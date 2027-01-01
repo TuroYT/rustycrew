@@ -93,7 +93,7 @@ pub fn follow(app: App) {
             .and_then(|element| element.dyn_into::<web_sys::HtmlAnchorElement>().ok());
         let Some(link) = link else { return };
         // Screens of this app are not pages to show in it.
-        let own = link.origin() == location().origin().unwrap_or_default();
+        let own = crate::router::is_own(&link);
         if !own && !link.has_attribute("download") && goes_to_panel(app, &link.href()) {
             event.prevent_default();
             show(app, &link.href());
