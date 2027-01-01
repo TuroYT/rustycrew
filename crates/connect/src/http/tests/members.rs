@@ -1,4 +1,4 @@
-//! Links that make members, new passwords, and disabling.
+//! Links that make members, new passwords, disabling and deleting.
 
 use super::link::{client, dial, list, machine};
 use super::*;
@@ -94,6 +94,7 @@ async fn only_the_owner_makes_links_and_switches_members() {
             format!("/api/members/{bob_id}"),
             json!({"disabled": true}),
         ),
+        ("DELETE", format!("/api/members/{bob_id}"), json!(null)),
     ];
     for (method, path, body) in attempts {
         let body = (!body.is_null()).then_some(body);
@@ -119,6 +120,11 @@ async fn only_the_owner_makes_links_and_switches_members() {
         )
         .await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    // Nor deleted.
+    for id in [owner.as_str(), "acc_none"] {
+        let path = format!("/api/members/{id}");
+        assert_eq!(ada.status("DELETE", &path).await, StatusCode::NOT_FOUND);
+    }
     assert!(ada.me().await.is_some());
 }
 
@@ -327,6 +333,77 @@ async fn disabling_a_member_cuts_everything_at_once() {
     );
     let _desk = machine(at, &token, 2).await;
     assert!(list(&mut bob, "").await.machines[0].online);
+}
+
+#[tokio::test]
+async fn deleting_a_member_leaves_nothing_of_them() {
+    let site = Site::new().await;
+    let at = site.listen().await;
+    let mut ada = site.owner().await;
+    let mut bob = site.member("bob").await;
+    let mut eve = site.member("eve").await;
+    let bob_id = id_of(&site, "bob").await;
+    let token = site.add(at, &mut bob, "desk").await;
+    let mut desk = machine(at, &token, 1).await;
+    let mut browser = client(at, &bob).await.ok().unwrap();
+    let eves = site.add(at, &mut eve, "tower").await;
+    let _tower = machine(at, &eves, 2).await;
+    let reset = ada.invite(Some(&bob_id)).await;
+    let tag = bob.get("/api/machines").await.json()["tag"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut waiting = bob.clone();
+    let waits = tokio::spawn(async move {
+        waiting
+            .status("GET", &format!("/api/machines?known={tag}"))
+            .await
+    });
+    // Let it wait, as when a member is disabled.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let path = format!("/api/members/{bob_id}");
+    assert_eq!(ada.status("DELETE", &path).await, StatusCode::NO_CONTENT);
+    assert_eq!(desk.close_code().await, Some(CLOSE_NOT_ALLOWED));
+    assert_eq!(browser.close_code().await, Some(CLOSE_NOT_ALLOWED));
+    assert_eq!(waits.await.unwrap(), StatusCode::UNAUTHORIZED);
+    assert!(bob.me().await.is_none());
+    assert_eq!(client(at, &bob).await.err(), Some(401));
+    let bearer = format!("Bearer {token}");
+    let machine_back = dial(at, "/link/machine", &[("authorization", &bearer)]).await;
+    assert_eq!(machine_back.err(), Some(401));
+    let refused = bob.sign_in("bob", PASSWORD).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    let mut stranger = site.browser("203.0.113.9");
+    assert_eq!(stranger.look(&reset).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(ada.status("DELETE", &path).await, StatusCode::NOT_FOUND);
+
+    // Nobody else lost anything.
+    let left = ada.members().await;
+    let names: Vec<_> = left.members.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["ada", "eve"]);
+    assert!(left.invitations.is_empty());
+    assert!(list(&mut eve, "").await.machines[0].online);
+
+    // The name is free, and the new account starts with nothing of the old one.
+    let code = ada.invite(None).await;
+    let joined = stranger.join(&code, "bob", PASSWORD).await;
+    assert_eq!(joined.status, StatusCode::NO_CONTENT);
+    assert_ne!(id_of(&site, "bob").await, bob_id);
+    assert!(list(&mut stranger, "").await.machines.is_empty());
+}
+
+#[tokio::test]
+async fn a_disabled_member_can_be_deleted() {
+    let site = Site::new().await;
+    let mut ada = site.owner().await;
+    site.member("bob").await;
+    let path = format!("/api/members/{}", id_of(&site, "bob").await);
+    let off = json!({"disabled": true});
+    let disabled = ada.send("PUT", &path, Some(off)).await;
+    assert_eq!(disabled.status, StatusCode::NO_CONTENT);
+    assert_eq!(ada.status("DELETE", &path).await, StatusCode::NO_CONTENT);
+    assert_eq!(ada.members().await.members.len(), 1);
 }
 
 #[tokio::test]

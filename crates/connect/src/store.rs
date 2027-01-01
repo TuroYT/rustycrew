@@ -701,6 +701,20 @@ impl Store {
             .await
     }
 
+    /// The same, decided by the owner of the server: no password is asked, and a member who is
+    /// disabled can be deleted too. False when there is no such member, which the owner is not.
+    pub async fn delete_member(&self, member: String) -> anyhow::Result<bool> {
+        self.db
+            .run(move |tx| {
+                let deleted = tx.execute(
+                    "DELETE FROM accounts WHERE id = ?1 AND role = 'member'",
+                    [member],
+                )?;
+                Ok(deleted > 0)
+            })
+            .await
+    }
+
     pub async fn is_owner(&self, account: String) -> anyhow::Result<bool> {
         self.db
             .run(move |tx| {
