@@ -1,24 +1,35 @@
 //! MCP servers and skills that the settings give to an agent or keep from it, in the words of
 //! each agent. None of this is written to the agent's own files.
 
-use rustycrew_platform::program;
+use rustycrew_platform::{private, program};
 use rustycrew_proto::plain_mcp_name;
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, ffi::OsStr};
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    io::{self, Write},
+    path::PathBuf,
+};
+use tempfile::TempDir;
 
-/// Claude Code puts the value of a variable where `${NAME}` stands. Other users of the machine
-/// can read command lines, so that is how everything about a server gets there.
-const VARIABLE: &str = "RUSTYCREW_MCP_";
+/// Claude Code puts the value of a variable where `${NAME}` stands, once. This one holds a dollar
+/// sign, so that such a text in a setting stays as it was written.
+const DOLLAR: &str = "RUSTYCREW_DOLLAR";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tooling {
     pub servers: Vec<ServerSpec>,
     /// Servers of the agent's own files to start without.
     pub servers_off: Vec<String>,
+    /// Those among them that only the files of a project name, and whether they are reached over
+    /// the network. Codex may leave such a file out, and then wants to know what a server is.
+    pub project_servers_off: BTreeMap<String, bool>,
     pub skills_off: Vec<String>,
     /// What the user wrote about skills in the configuration of Codex. Rules of a session may
     /// replace those, so they are sent along.
     pub skill_rules: Vec<Value>,
+    /// What the user should know when the agent starts.
+    pub warnings: Vec<String>,
 }
 
 /// An MCP server to give to the agent.
@@ -42,37 +53,29 @@ pub enum Reach {
 }
 
 impl Tooling {
-    /// The servers for `--mcp-config`, and the variables that hold their values.
-    pub(crate) fn claude_servers(&self) -> (Map<String, Value>, BTreeMap<String, String>) {
-        let mut values = BTreeMap::new();
-        let mut keep = |value: &String| {
-            let name = format!("{VARIABLE}{}", values.len());
-            let reference = format!("${{{name}}}");
-            values.insert(name, value.clone());
-            reference
-        };
-        let mut servers = Map::new();
-        for server in &self.servers {
-            let mut config = Map::new();
-            let (kind, named, pairs) = match &server.how {
-                Reach::Program { command, args, env } => {
-                    config.insert("command".into(), keep(command).into());
-                    let args: Vec<String> = args.iter().map(&mut keep).collect();
-                    config.insert("args".into(), args.into());
-                    ("stdio", "env", env)
-                }
-                Reach::Http { url, headers } => {
-                    config.insert("url".into(), keep(url).into());
-                    ("http", "headers", headers)
-                }
-            };
+    /// The servers for `--mcp-config`.
+    pub(crate) fn claude_servers(&self) -> Map<String, Value> {
+        let all = |pairs: &BTreeMap<String, String>| -> Map<String, Value> {
             let pairs = pairs.iter();
-            let pairs = pairs.map(|(name, value)| (name.clone(), keep(value).into()));
-            config.insert(named.into(), Value::Object(pairs.collect()));
-            config.insert("type".into(), kind.into());
-            servers.insert(server.name.clone(), config.into());
-        }
-        (servers, values)
+            pairs
+                .map(|(name, value)| (name.clone(), literal(value).into()))
+                .collect()
+        };
+        let servers = self.servers.iter().map(|ServerSpec { name, how }| {
+            let config = match how {
+                Reach::Program { command, args, env } => json!({
+                    "type": "stdio",
+                    "command": literal(command),
+                    "args": args.iter().map(|arg| literal(arg)).collect::<Vec<_>>(),
+                    "env": all(env),
+                }),
+                Reach::Http { url, headers } => json!({
+                    "type": "http", "url": literal(url), "headers": all(headers),
+                }),
+            };
+            (name.clone(), config)
+        });
+        servers.collect()
     }
 
     /// What `--settings` of Claude Code says about the rest.
@@ -115,6 +118,13 @@ impl Tooling {
         }
         for name in self.servers_off.iter().filter(|name| plain_mcp_name(name)) {
             config.insert(format!("mcp_servers.{name}.enabled"), false.into());
+            // Never used, as the server is off.
+            let (key, value) = match self.project_servers_off.get(name) {
+                Some(true) => ("url", "http://127.0.0.1"),
+                Some(false) => ("command", "off"),
+                None => continue,
+            };
+            config.insert(format!("mcp_servers.{name}.{key}"), value.into());
         }
         if !self.skills_off.is_empty() {
             let off = self.skills_off.iter();
@@ -158,6 +168,42 @@ impl Tooling {
     }
 }
 
+fn literal(text: &str) -> String {
+    text.replace("${", &format!("${{{DOLLAR}}}{{"))
+}
+
+/// A file for `--mcp-config`, in a folder that goes away with this. Claude Code reads it when it
+/// starts. The values are in no command line and in no variable, which the programs that an agent
+/// starts would inherit.
+#[derive(Debug)]
+pub(crate) struct ServersFile {
+    _folder: TempDir,
+    pub path: PathBuf,
+}
+
+impl ServersFile {
+    pub fn write(config: &Value) -> io::Result<Self> {
+        let mut folder = tempfile::Builder::new();
+        folder.prefix("rustycrew-");
+        #[cfg(unix)]
+        folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let folder = folder.tempdir()?;
+        // For Windows, where a new folder has the rules of the one around it.
+        private::create_dir(folder.path())?;
+        let path = folder.path().join("mcp.json");
+        private::create_new(&path)?.write_all(config.to_string().as_bytes())?;
+        Ok(Self {
+            _folder: folder,
+            path,
+        })
+    }
+
+    /// The variable that the texts in the file refer to.
+    pub fn variable() -> (String, String) {
+        (DOLLAR.to_owned(), "$".to_owned())
+    }
+}
+
 /// Adds `more` to settings of the same kind: lists and blocks grow, anything else is replaced.
 pub(crate) fn merge(settings: &mut Map<String, Value>, more: Map<String, Value>) {
     for (key, value) in more {
@@ -196,54 +242,76 @@ mod tests {
                 },
             ],
             servers_off: vec![text("old"), text("with.dot")],
+            project_servers_off: BTreeMap::new(),
             skills_off: vec![text("review")],
             skill_rules: vec![json!({ "path": "/x", "enabled": false })],
+            warnings: Vec::new(),
         }
     }
 
     #[test]
-    fn claude_code_reads_every_value_from_a_variable() {
-        let (servers, values) = tooling().claude_servers();
-        let text = Value::Object(servers.clone()).to_string();
-        assert!(!text.contains("s3cret") && !text.contains("npx"), "{text}");
-        let real = |reference: &Value| {
-            let name = reference.as_str().unwrap();
-            let name = name.strip_prefix("${").unwrap().strip_suffix('}').unwrap();
-            values[name].clone()
-        };
-        let docs = &servers["docs"];
-        assert_eq!(docs["type"], "stdio");
-        assert_eq!(real(&docs["command"]), "npx");
-        assert_eq!(real(&docs["args"][0]), "-y");
-        assert_eq!(real(&docs["args"][1]), "a b ${HOME}");
-        assert_eq!(real(&docs["env"]["TOKEN"]), "s3cret");
-        let web = &servers["web"];
-        assert_eq!(real(&web["url"]), "https://example.com/?key=s3cret");
-        assert_eq!(real(&web["headers"]["X-Key"]), "s3cret");
-        assert_eq!(values.len(), 6, "each value has a variable of its own");
-        assert_eq!(Tooling::default().claude_servers(), Default::default());
+    fn claude_code_gets_servers_word_for_word() {
+        let servers = tooling().claude_servers();
+        assert_eq!(
+            Value::Object(servers),
+            json!({
+                "docs": {
+                    "type": "stdio", "command": "npx",
+                    "args": ["-y", "a b ${RUSTYCREW_DOLLAR}{HOME}"], "env": { "TOKEN": "s3cret" },
+                },
+                "web": {
+                    "type": "http", "url": "https://example.com/?key=s3cret",
+                    "headers": { "X-Key": "s3cret" },
+                },
+            })
+        );
+        assert!(Tooling::default().claude_servers().is_empty());
     }
 
     #[test]
-    fn many_arguments_keep_their_order() {
-        let args: Vec<String> = (0..64).map(|at| at.to_string()).collect();
-        let tooling = Tooling {
-            servers: vec![ServerSpec {
-                name: "a".into(),
-                how: Reach::Program {
-                    command: "x".into(),
-                    args: args.clone(),
-                    env: BTreeMap::new(),
-                },
-            }],
-            ..Tooling::default()
-        };
-        let (servers, values) = tooling.claude_servers();
-        let sent = servers["a"]["args"].as_array().unwrap().iter();
-        let sent: Vec<&String> = sent
-            .map(|arg| &values[arg.as_str().unwrap().trim_matches(['$', '{', '}'])])
-            .collect();
-        assert_eq!(sent, args.iter().collect::<Vec<_>>());
+    fn a_text_that_looks_like_a_variable_stays_as_it_is() {
+        let (name, dollar) = ServersFile::variable();
+        for text in [
+            "${HOME}",
+            "$${HOME}",
+            "${A:-b}",
+            "${${A}}",
+            "${",
+            "$",
+            "$HOME",
+            "${RUSTYCREW_DOLLAR}",
+            "",
+        ] {
+            let sent = literal(text);
+            // Claude Code goes through the text once and leaves alone what it put there.
+            assert_eq!(
+                sent.replace(&format!("${{{name}}}"), &dollar),
+                text,
+                "{sent}"
+            );
+            assert_eq!(sent.matches("${").count(), text.matches("${").count());
+        }
+    }
+
+    #[test]
+    fn the_file_with_the_servers_is_private_and_goes_away() {
+        let file = ServersFile::write(&json!({ "mcpServers": { "a": 1 } })).unwrap();
+        let path = file.path.clone();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, r#"{"mcpServers":{"a":1}}"#);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode =
+                |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&path), 0o600);
+            assert_eq!(mode(path.parent().unwrap()), 0o700);
+        }
+        let other = ServersFile::write(&json!({})).unwrap();
+        assert_ne!(other.path, path, "each session has its own");
+        drop(file);
+        assert!(!path.parent().unwrap().exists());
+        assert!(other.path.exists());
     }
 
     #[test]
@@ -276,6 +344,24 @@ mod tests {
             })
         );
         assert!(Tooling::default().codex_config().is_empty());
+    }
+
+    #[test]
+    fn codex_is_told_what_a_server_of_a_project_is() {
+        let names = ["a", "b", "c"].map(str::to_owned);
+        let tooling = Tooling {
+            servers_off: names.into(),
+            project_servers_off: [("a".to_owned(), true), ("b".to_owned(), false)].into(),
+            ..Tooling::default()
+        };
+        assert_eq!(
+            Value::Object(tooling.codex_config()),
+            json!({
+                "mcp_servers.a.enabled": false, "mcp_servers.a.url": "http://127.0.0.1",
+                "mcp_servers.b.enabled": false, "mcp_servers.b.command": "off",
+                "mcp_servers.c.enabled": false,
+            })
+        );
     }
 
     #[test]

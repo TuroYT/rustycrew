@@ -72,7 +72,8 @@ terminal keeps it. Servers that plugins or an account on claude.ai bring are not
 only the servers of RustyCrew can be turned off, and the skills can only be read.
 
 If the arguments of a Claude Code provider name a settings file (`--settings file.json`), what you turn off stays on,
-because Claude Code takes one only. The thread says so.
+because Claude Code takes one only. The thread says so. It also says when RustyCrew could not read a file of Codex
+and may have missed a server that you turned off.
 
 ## Claude Code
 

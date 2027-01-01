@@ -121,7 +121,7 @@ pub fn tooling() -> Tooling {
         servers: vec![named("docs", program), named("web", address)],
         servers_off: vec![text("old")],
         skills_off: vec![text("review")],
-        skill_rules: Vec::new(),
+        ..Tooling::default()
     }
 }
 

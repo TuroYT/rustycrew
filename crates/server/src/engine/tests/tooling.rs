@@ -49,7 +49,7 @@ async fn a_change_of_the_servers_applies_from_the_next_message() {
     // The conversation goes on, and the agent's own server of the same name is left to it.
     let told = answer(&view);
     assert!(
-        told.ends_with("turn=2 docs=[npx --key=s3cret] without=old skill-off=review"),
+        told.ends_with("turn=2 docs=[npx --key=s3cret] without=old without=gone skill-off=review"),
         "{told}"
     );
 

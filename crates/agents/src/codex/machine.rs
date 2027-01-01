@@ -360,6 +360,10 @@ impl Machine {
         });
     }
 
+    pub fn warn(&mut self, text: String) {
+        self.notice(NoticeLevel::Warning, text);
+    }
+
     fn notice(&mut self, level: NoticeLevel, text: impl Into<String>) {
         self.notices += 1;
         let key = format!("notice:{}", self.notices);

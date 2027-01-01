@@ -1,7 +1,10 @@
 //! The MCP servers and skills that an agent starts with. Those of the settings are given to it for
 //! each session. Its own files are read to know what is there, and never written.
 
-use crate::{api::paths, util::internal};
+use crate::{
+    api::{paths, trust::repository_of},
+    util::internal,
+};
 use rustycrew_agents::{Launch, Reach, ServerSpec, Tooling, history::account_folder};
 use rustycrew_platform::path::canonicalize;
 use rustycrew_proto::*;
@@ -29,6 +32,8 @@ pub(crate) struct Own {
 pub(crate) struct OwnTools {
     /// Each name once.
     pub servers: Vec<Own>,
+    /// Names in files that the agent may read or not.
+    elsewhere: Vec<Own>,
     /// The rules about skills in the configuration of Codex.
     skill_rules: Vec<Value>,
     pub problems: Vec<String>,
@@ -45,13 +50,19 @@ pub(crate) async fn of(
     if settings.mcp_servers.is_empty() && entry.mcp_off.is_empty() && entry.skills_off.is_empty() {
         return Ok(Tooling::default());
     }
+    let driver = launch.driver;
     let (launch, folder, home) = (launch.clone(), folder.to_owned(), paths::home()?);
     let own = tokio::task::spawn_blocking(move || read(&launch, &home, Some(&folder)));
-    Ok(choose(settings, &entry, own.await.map_err(internal)?))
+    let own = own.await.map_err(internal)?;
+    Ok(choose(settings, &entry, driver, own))
 }
 
-fn choose(settings: &Settings, entry: &AgentSettings, own: OwnTools) -> Tooling {
+fn choose(settings: &Settings, entry: &AgentSettings, driver: Driver, own: OwnTools) -> Tooling {
     let is_own = |name: &str| own.servers.iter().any(|server| server.name == name);
+    let known = |name: &str| {
+        let mut all = own.servers.iter().chain(&own.elsewhere);
+        all.find(|server| server.name == name)
+    };
     let is_off = |name: &String| entry.mcp_off.contains(name);
     let servers = settings.mcp_servers.iter();
     Tooling {
@@ -63,19 +74,41 @@ fn choose(settings: &Settings, entry: &AgentSettings, own: OwnTools) -> Tooling 
                 how: reach(server),
             })
             .collect(),
-        // Codex refuses a rule about a server that it does not know.
+        // Claude Code goes by the name, so a server that was not found here stays off too. Codex
+        // refuses a rule about a server that it does not know.
         servers_off: entry
             .mcp_off
             .iter()
-            .filter(|name| is_own(name) && plain_mcp_name(name))
+            .filter(|name| {
+                plain_mcp_name(name) && (driver == Driver::Claude || known(name).is_some())
+            })
             .cloned()
             .collect(),
+        project_servers_off: entry
+            .mcp_off
+            .iter()
+            .filter_map(|name| known(name))
+            .filter(|server| server.origin == ToolOrigin::Project)
+            .map(|server| (server.name.clone(), server.remote))
+            .collect(),
+        warnings: still_on(entry, driver, &own).into_iter().collect(),
         skill_rules: match entry.skills_off.is_empty() {
             true => Vec::new(),
             false => own.skill_rules,
         },
         skills_off: entry.skills_off.clone(),
     }
+}
+
+/// What to say when servers that were turned off may start all the same.
+fn still_on(entry: &AgentSettings, driver: Driver, own: &OwnTools) -> Option<String> {
+    let unread = driver == Driver::Codex && !own.problems.is_empty() && !entry.mcp_off.is_empty();
+    unread.then(|| {
+        format!(
+            "MCP servers that you turned off may still start, because RustyCrew could not read a file of Codex. {}",
+            own.problems.join(" ")
+        )
+    })
 }
 
 fn reach(server: &McpServer) -> Reach {
@@ -107,24 +140,43 @@ pub(crate) fn read(launch: &Launch, home: &Path, folder: Option<&Path>) -> OwnTo
             let file = account.as_deref().unwrap_or(home).join(".claude.json");
             let personal = found.json(&file);
             if let Some(folder) = folder {
-                // Those of a project win, then those that the user keeps for the project.
-                let shared = found.json(&folder.join(".mcp.json"));
-                for name in names_of(folder) {
+                // Those that the user keeps for the project win, under the name of the main folder
+                // of its repository. Then those of each folder around this one, the nearest first.
+                let folder = real(folder);
+                let main = repository_of(&folder).map(|(_, main)| main);
+                for name in names_of(main.as_deref().unwrap_or(&folder)) {
                     let own = &personal["projects"][&name]["mcpServers"];
                     found.add(own, ToolOrigin::Project);
                 }
-                found.add(&shared["mcpServers"], ToolOrigin::Project);
+                for folder in folder.ancestors() {
+                    let shared = found.json(&folder.join(".mcp.json"));
+                    found.add(&shared["mcpServers"], ToolOrigin::Project);
+                }
             }
             found.add(&personal["mcpServers"], ToolOrigin::Personal);
         }
         Driver::Codex => {
             let account = account.unwrap_or_else(|| home.join(".codex"));
             let personal = found.toml(&account.join("config.toml"));
-            if let Some(folder) = folder {
-                let shared = found.toml(&folder.join(".codex/config.toml"));
-                found.add(&shared["mcp_servers"], ToolOrigin::Project);
-            }
+            // First, as Codex reads these everywhere and may leave out those of a project.
             found.add(&personal["mcp_servers"], ToolOrigin::Personal);
+            if let Some(folder) = folder {
+                let (folder, account) = (real(folder), real(&account.join("config.toml")));
+                let repository = repository_of(&folder);
+                let root = repository.as_ref().map_or(&folder, |(root, _)| root);
+                for at in folder.ancestors().take_while(|at| at.starts_with(root)) {
+                    // The account is no project, even when the home is a repository.
+                    let file = at.join(".codex/config.toml");
+                    if real(&file) != account {
+                        let shared = found.toml(&file);
+                        found.add(&shared["mcp_servers"], ToolOrigin::Project);
+                    }
+                }
+                if let Some((_, main)) = repository.as_ref().filter(|(root, main)| root != main) {
+                    let shared = found.toml(&main.join(".codex/config.toml"));
+                    found.elsewhere = servers_in(&shared["mcp_servers"], ToolOrigin::Project);
+                }
+            }
             let rules = personal["skills"]["config"].as_array();
             found.skill_rules = rules.cloned().unwrap_or_default();
         }
@@ -133,26 +185,32 @@ pub(crate) fn read(launch: &Launch, home: &Path, folder: Option<&Path>) -> OwnTo
     found
 }
 
+fn real(folder: &Path) -> PathBuf {
+    canonicalize(folder).unwrap_or_else(|_| folder.to_owned())
+}
+
 /// How Claude Code may have written down a folder.
 fn names_of(folder: &Path) -> HashSet<String> {
-    let real = canonicalize(folder).ok();
-    let all = [Some(folder.to_owned()), real].into_iter().flatten();
-    all.flat_map(|path| {
-        let path = path.to_string_lossy().into_owned();
-        [path.replace('\\', "/"), path]
-    })
-    .collect()
+    let path = folder.to_string_lossy().into_owned();
+    [path.replace('\\', "/"), path].into()
+}
+
+fn servers_in(servers: &Value, origin: ToolOrigin) -> Vec<Own> {
+    let servers = servers.as_object().into_iter().flatten();
+    servers
+        .map(|(name, server)| Own {
+            name: name.clone(),
+            origin,
+            remote: server["url"].is_string(),
+        })
+        .collect()
 }
 
 impl OwnTools {
     fn add(&mut self, servers: &Value, origin: ToolOrigin) {
-        for (name, server) in servers.as_object().into_iter().flatten() {
-            if !self.servers.iter().any(|known| known.name == *name) {
-                self.servers.push(Own {
-                    name: name.clone(),
-                    origin,
-                    remote: server["url"].is_string(),
-                });
+        for server in servers_in(servers, origin) {
+            if !self.servers.iter().any(|known| known.name == server.name) {
+                self.servers.push(server);
             }
         }
     }
@@ -279,7 +337,7 @@ mod tests {
         use ToolOrigin::{Personal, Project};
         let place = Place::new();
         assert_eq!(place.read(Driver::Claude), OwnTools::default());
-        let project = place.project().to_string_lossy().into_owned();
+        let project = real(&place.project()).to_string_lossy().into_owned();
         let personal = json!({
             "mcpServers": { "a": { "command": "x", "env": { "K": "s3cret" } }, "both": { "url": "https://x" } },
             "projects": {
@@ -325,9 +383,9 @@ mod tests {
         assert_eq!(
             list(&found),
             [
-                ("near", Project, false),
                 ("docs", Personal, false),
-                ("with.dot", Personal, true)
+                ("with.dot", Personal, true),
+                ("near", Project, false)
             ]
         );
         assert_eq!(
@@ -406,7 +464,7 @@ mod tests {
         let own = OwnTools {
             servers: vec![own("twice"), own("old"), own("with.dot")],
             skill_rules: vec![json!(1)],
-            problems: Vec::new(),
+            ..OwnTools::default()
         };
         let mut entry = AgentSettings {
             mcp_off: ["not-here", "old", "with.dot", "gone"]
@@ -414,14 +472,167 @@ mod tests {
                 .into(),
             ..AgentSettings::default()
         };
-        let chosen = choose(&settings, &entry, own.clone());
+        let chosen = choose(&settings, &entry, Driver::Codex, own.clone());
         let names: Vec<&str> = chosen.servers.iter().map(|one| one.name.as_str()).collect();
         assert_eq!(names, ["docs", "web"]);
         assert!(matches!(&chosen.servers[1].how, Reach::Http { url, .. } if url == "https://x"));
-        assert_eq!(chosen.servers_off, ["old"]);
+        assert_eq!(chosen.servers_off, ["old"], "Codex refuses the others");
+        assert!(chosen.project_servers_off.is_empty() && chosen.warnings.is_empty());
         assert!(chosen.skill_rules.is_empty(), "nothing to replace them");
         entry.skills_off = vec!["review".into()];
-        let chosen = choose(&settings, &entry, own);
+        let chosen = choose(&settings, &entry, Driver::Codex, own.clone());
         assert_eq!((chosen.skills_off.len(), chosen.skill_rules.len()), (1, 1));
+        // Claude Code is told every name, found or not.
+        let chosen = choose(&settings, &entry, Driver::Claude, own);
+        assert_eq!(chosen.servers_off, ["not-here", "old", "gone"]);
+    }
+
+    fn off(names: &[&str]) -> AgentSettings {
+        AgentSettings {
+            mcp_off: names.iter().map(|name| (*name).to_owned()).collect(),
+            ..AgentSettings::default()
+        }
+    }
+
+    #[test]
+    fn a_server_that_is_off_stays_off_when_a_file_cannot_be_read() {
+        let place = Place::new();
+        place.put("account/.claude.json", "{\"key\": s3cret }");
+        place.put("account/config.toml", "key = s3cret\n");
+        let choose = |driver, entry: &AgentSettings| {
+            choose(&Settings::default(), entry, driver, place.read(driver))
+        };
+        let claude = choose(Driver::Claude, &off(&["old"]));
+        assert_eq!(claude.servers_off, ["old"]);
+        assert!(claude.warnings.is_empty());
+
+        // Codex cannot be told, so the user is.
+        let codex = choose(Driver::Codex, &off(&["old"]));
+        assert!(codex.servers_off.is_empty());
+        let [warning] = &codex.warnings[..] else {
+            panic!("{:?}", codex.warnings);
+        };
+        assert!(warning.contains("config.toml: line 1") && !warning.contains("s3cret"));
+        assert!(choose(Driver::Codex, &off(&[])).warnings.is_empty());
+    }
+
+    /// `repo` with a worktree at `trees/one`, as git lays them out.
+    fn worktree(place: &Place) -> PathBuf {
+        let entry = place.dir.path().join("repo/.git/worktrees/one");
+        place.put("repo/.git/worktrees/one/commondir", "../..\n");
+        place.put("trees/one/.git", &format!("gitdir: {}\n", entry.display()));
+        place.put("trees/one/sub/file", "");
+        place.dir.path().join("trees/one")
+    }
+
+    #[test]
+    fn claude_code_looks_around_the_folder_and_in_the_main_repository() {
+        let place = Place::new();
+        let tree = worktree(&place);
+        let names = |folder: &Path| {
+            let found = read(
+                &place.launch(Driver::Claude),
+                place.dir.path(),
+                Some(folder),
+            );
+            assert!(found.problems.is_empty(), "{:?}", found.problems);
+            let names = found.servers.into_iter().map(|one| one.name);
+            names.collect::<Vec<_>>()
+        };
+        let key = |path: &str| {
+            let path = real(&place.dir.path().join(path));
+            path.to_string_lossy().into_owned()
+        };
+        let personal = json!({ "projects": {
+            key("repo"): { "mcpServers": { "main": {} } },
+            key("trees/one"): { "mcpServers": { "tree": {} } },
+            key("trees"): { "mcpServers": { "above": {} } },
+        } });
+        place.put("account/.claude.json", &personal.to_string());
+        for (file, name) in [
+            (".mcp.json", "top"),
+            ("repo/.mcp.json", "not-read"),
+            ("trees/one/.mcp.json", "near"),
+        ] {
+            place.put(file, &json!({ "mcpServers": { name: {} } }).to_string());
+        }
+        assert_eq!(names(&tree), ["main", "near", "top"]);
+        assert_eq!(names(&tree.join("sub")), ["main", "near", "top"]);
+        assert_eq!(names(&place.dir.path().join("trees")), ["above", "top"]);
+    }
+
+    #[test]
+    fn codex_looks_up_to_the_repository_and_in_the_main_one() {
+        let place = Place::new();
+        let tree = worktree(&place);
+        for (file, name, how) in [
+            (".codex/config.toml", "outside", "command = \"x\""),
+            (
+                "repo/.codex/config.toml",
+                "main",
+                "url = \"https://s3cret\"",
+            ),
+            (
+                "trees/one/.codex/config.toml",
+                "near",
+                "url = \"https://s3cret\"",
+            ),
+            (
+                "trees/one/sub/.codex/config.toml",
+                "sub",
+                "command = \"s3cret\"",
+            ),
+            ("account/config.toml", "mine", "command = \"x\""),
+        ] {
+            place.put(file, &format!("[mcp_servers.{name}]\n{how}\n"));
+        }
+        let own = read(
+            &place.launch(Driver::Codex),
+            place.dir.path(),
+            Some(&tree.join("sub")),
+        );
+        let names: Vec<&str> = own.servers.iter().map(|one| one.name.as_str()).collect();
+        assert_eq!(names, ["mine", "sub", "near"]);
+        let server = McpServer {
+            enabled: true,
+            command: "npx".into(),
+            ..McpServer::default()
+        };
+        let settings = Settings {
+            mcp_servers: [("main".to_owned(), server)].into(),
+            ..Settings::default()
+        };
+        let all = off(&["mine", "sub", "near", "main", "outside"]);
+        let chosen = choose(&settings, &all, Driver::Codex, own.clone());
+        assert_eq!(chosen.servers_off, ["mine", "sub", "near", "main"]);
+        let kinds = [("main", true), ("near", true), ("sub", false)];
+        let kinds = kinds.map(|(name, remote)| (name.to_owned(), remote));
+        assert_eq!(chosen.project_servers_off, kinds.into());
+        // A name that Codex may not know hides no server of the settings.
+        let chosen = choose(&settings, &off(&[]), Driver::Codex, own);
+        assert_eq!(chosen.servers.len(), 1);
+    }
+
+    #[test]
+    fn a_repository_is_found_from_any_of_its_folders() {
+        let place = Place::new();
+        let root = real(place.dir.path());
+        let tree = real(&worktree(&place));
+        let main = root.join("repo");
+        let both = |a: &Path, b: &Path| Some((a.to_owned(), b.to_owned()));
+        assert_eq!(repository_of(&tree.join("sub")), both(&tree, &main));
+        assert_eq!(repository_of(&main), both(&main, &main));
+        // A submodule, and files that lead nowhere.
+        place.put("repo/.git/modules/part/HEAD", "");
+        for text in [
+            format!("gitdir: {}\n", main.join(".git/modules/part").display()),
+            "gitdir: /missing\n".to_owned(),
+            "nonsense".to_owned(),
+            String::new(),
+        ] {
+            place.put("repo/part/.git", &text);
+            let part = main.join("part");
+            assert_eq!(repository_of(&part), both(&part, &part), "{text:?}");
+        }
     }
 }

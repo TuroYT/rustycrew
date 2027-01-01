@@ -66,6 +66,34 @@ async fn servers_and_skills_of_the_settings_reach_claude_code() {
 }
 
 #[tokio::test]
+async fn a_new_process_gets_the_servers_again() {
+    let world = World::new();
+    let mut spec = spec(&world);
+    spec.launch
+        .env
+        .insert("RUSTYCREW_FAKE_OLD".into(), "1".into());
+    spec.tools = tooling();
+    let Reach::Program { args, .. } = &mut spec.tools.servers[0].how else {
+        unreachable!()
+    };
+    args[1] = "${HOME} $${A:-b}".into();
+    spec.tools.warnings = vec!["Careful.".into()];
+    let mut client = Client::start(spec).await;
+    for effort in ["low", "high"] {
+        let mode = PermissionMode::Supervised;
+        client.send(configure(None, Some(effort), mode)).await;
+        let status = client.say("status").await;
+        assert!(status.contains(&format!("effort={effort}")), "{status}");
+        assert!(
+            status.ends_with(" docs=[npx -y ${HOME} $${A:-b}] web=[https://x/?k=s3cret] without=old skill-off=review"),
+            "{status}"
+        );
+    }
+    let warned = (NoticeLevel::Warning, "Careful.".to_owned());
+    assert_eq!(notices(&client), [warned]);
+}
+
+#[tokio::test]
 async fn usage_is_per_turn() {
     let world = World::new();
     let mut spec = spec(&world);

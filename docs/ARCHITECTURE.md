@@ -353,8 +353,10 @@ Access to RustyCrew is access to the machine. The version for users is in the
   (`server/api/agent_setup`) and runs as the program of a terminal, never typed into a shell. A sign-in
   gets the folder of the account from the entry, not its other variables.
 - MCP servers of the settings (`server/tooling`, `agents/tooling`) are given for each session: to Claude Code
-  through variables that `--mcp-config` refers to, to the others through standard input, so no value is on a command
-  line. The agents' own files are read for the names of their servers and never written. `AgentToolsGet`
+  in a private file that is deleted once it has started, to the others through standard input. No value is on a
+  command line or in a variable, which every program of the agent would see. A server that is turned off is denied
+  to Claude Code by name, found or not. Codex refuses names it does not know, so the thread warns when a file of
+  Codex cannot be read. The agents' own files are read for the names of their servers and never written. `AgentToolsGet`
   sends names and kinds only, and an error about such a file says the line, not the text.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploads are served with `nosniff`, a strict policy, and as `attachment` unless they are images.

@@ -82,6 +82,8 @@ struct Options {
     ultracode: bool,
     /// The MCP servers of the client besides its own, and what it turned off.
     tools: String,
+    /// Where those servers came from.
+    servers_file: Option<String>,
 }
 
 impl Options {
@@ -97,8 +99,17 @@ impl Options {
                 .unwrap_or_default()
         };
         let settings = json("--settings");
+        let servers_file = value("--mcp-config").filter(|config| !config.starts_with('{'));
+        let servers = match &servers_file {
+            Some(path) => std::fs::read(path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_else(|| json!({ "mcpServers": { "unreadable": {} } })),
+            None => json("--mcp-config"),
+        };
         Self {
-            tools: tools(&json("--mcp-config")["mcpServers"], &settings),
+            tools: tools(&servers["mcpServers"], &settings),
+            servers_file,
             model: value("--model"),
             effort: value("--effort"),
             mode: value("--permission-mode").unwrap_or_else(|| "default".to_owned()),
@@ -110,18 +121,16 @@ impl Options {
     }
 }
 
-/// Empty when there is nothing to tell, so that it shows only in the tests about it. Values
-/// are read from the variables that stand for them, as Claude Code does.
+/// Empty when there is nothing to tell, so that it shows only in the tests about it. Claude Code
+/// puts the value of a variable where `${NAME}` stands. Values that other programs could see are
+/// told as well.
 fn tools(servers: &Value, settings: &Value) -> String {
-    let real = |value: &Value| {
-        let text = value.as_str().unwrap_or_default();
-        let name = text
-            .strip_prefix("${")
-            .and_then(|text| text.strip_suffix('}'));
-        name.and_then(|name| std::env::var(name).ok())
-            .unwrap_or_else(|| format!("?{text}"))
-    };
     let mut told = String::new();
+    let values = |block: &Value| -> Vec<String> {
+        let all = block.as_object().into_iter().flatten();
+        all.filter_map(|(_, value)| value.as_str().map(str::to_owned))
+            .collect()
+    };
     for (name, server) in servers.as_object().into_iter().flatten() {
         if name != "rustycrew" {
             let start = match server["type"].as_str() {
@@ -129,8 +138,18 @@ fn tools(servers: &Value, settings: &Value) -> String {
                 _ => &server["command"],
             };
             let args = server["args"].as_array().into_iter().flatten();
-            let words: Vec<String> = std::iter::once(start).chain(args).map(real).collect();
+            let words = std::iter::once(start).chain(args);
+            let words: Vec<String> = words
+                .map(|word| expand(word.as_str().unwrap_or("?")))
+                .collect();
             told.push_str(&format!(" {name}=[{}]", words.join(" ")));
+            for secret in [values(&server["env"]), values(&server["headers"])].concat() {
+                let is_shown = std::env::vars().any(|(_, value)| value.contains(&secret))
+                    || std::env::args().any(|arg| arg.contains(&secret));
+                if is_shown {
+                    told.push_str(" secret-in-the-open");
+                }
+            }
         }
     }
     for denied in settings["deniedMcpServers"]
@@ -148,6 +167,30 @@ fn tools(servers: &Value, settings: &Value) -> String {
         ));
     }
     told
+}
+
+/// Whether a file is still there after a while. A client may send its first prompt before it
+/// learns that this program has started.
+fn stays(file: &Path) -> bool {
+    let limit = Instant::now() + Duration::from_secs(10);
+    while file.exists() {
+        if Instant::now() > limit {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+fn expand(text: &str) -> String {
+    let Some((before, rest)) = text.split_once("${") else {
+        return text.to_owned();
+    };
+    let Some((name, after)) = rest.split_once('}') else {
+        return text.to_owned();
+    };
+    let value = std::env::var(name).unwrap_or_else(|_| format!("?{name}?"));
+    format!("{before}{value}{}", expand(after))
 }
 
 /// What a session that names a thread by default answers: `$RUSTYCREW_FAKE_TITLE`. Without
@@ -803,12 +846,16 @@ impl Stage for Claude {
 
     fn status(&self) -> String {
         format!(
-            "model={} effort={} mode={} turn={}{}",
+            "model={} effort={} mode={} turn={}{}{}",
             self.options.model.as_deref().unwrap_or("default"),
             self.options.effort.as_deref().unwrap_or("default"),
             self.options.mode,
             self.session.prompts.len(),
             self.options.tools,
+            match &self.options.servers_file {
+                Some(file) if stays(Path::new(file)) => " servers-file-left",
+                _ => "",
+            },
         )
     }
 
