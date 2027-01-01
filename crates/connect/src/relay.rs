@@ -17,8 +17,9 @@ use std::{
 };
 use tokio::sync::{Notify, watch};
 
-/// Sockets of the browsers and phones of one account.
-const MOST_CLIENTS: usize = 64;
+/// Sockets of the browsers and phones of one account. A page that somebody looks at has one for each
+/// machine that is there: with 20 machines, this is 8 pages.
+const MOST_CLIENTS: usize = 160;
 
 /// Bytes of frames that may wait for slow readers.
 #[derive(Clone, Copy, Debug)]
