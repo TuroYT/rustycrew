@@ -352,6 +352,13 @@ rpcs! {
     write TerminalResize { id: TerminalId, cols: u16, rows: u16 } -> ();
     write TerminalClose { id: TerminalId } -> ();
 
+    // The machine of the server
+    read AwakeGet {} -> Awake;
+    /// What the last look found. It asks nobody.
+    read UpdateGet {} -> UpdateStatus;
+    /// Asks GitHub for the latest release now.
+    write UpdateCheck {} -> UpdateStatus;
+
     // The browser of a thread
     private BrowserHostGet {} -> BrowserHost;
     /// Programs that the terminals and the agent of the thread started and that listen.

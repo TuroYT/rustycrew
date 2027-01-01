@@ -69,6 +69,9 @@ entries! {
     TIME_FORMAT = General, "time-format",
         ("Time format", "Format de l’heure"),
         ("System default follows your browser or OS clock preference.", "Celui du système suit la préférence d’horloge du navigateur ou du système.");
+    KEEP_AWAKE = General, "keep-awake",
+        ("Keep the computer awake", "Garder l’ordinateur éveillé"),
+        ("The machine that runs RustyCrew does not fall asleep by itself while an agent works. Its screen may still turn off.", "La machine qui fait tourner RustyCrew ne se met pas en veille d’elle-même tant qu’un agent travaille. L’écran peut tout de même s’éteindre.");
     AGENT_TOOLS = General, "agent-tools",
         ("Give agents the RustyCrew tools", "Donner aux agents les outils RustyCrew"),
         ("Lets an agent list threads, hand work to another thread and schedule prompts.", "Permet à un agent de lister les fils, de confier du travail à un autre fil et de planifier des prompts.");
@@ -182,6 +185,10 @@ entries! {
     WRAP_CODE = Appearance, "wrap-code",
         ("Word wrap", "Retour à la ligne"),
         ("Wrap long lines of code instead of scrolling sideways.", "Replie les longues lignes de code au lieu de défiler sur le côté.");
+
+    CHECK_UPDATES = About, "check-updates",
+        ("Look for new versions", "Chercher les nouvelles versions"),
+        ("The server asks GitHub when it starts, then once a day, whether a newer RustyCrew is out. Nothing is sent about you and nothing is installed.", "Le serveur demande à GitHub à son démarrage, puis une fois par jour, si un RustyCrew plus récent est sorti. Rien sur vous n’est envoyé et rien n’est installé.");
 
     SEND_KEY = Chat, "send-key",
         ("Send shortcut", "Raccourci d’envoi"),
@@ -374,6 +381,13 @@ mod tests {
         if let (Some(first), Some(last)) = (first_title, last_title) {
             assert!(last < first, "titles come first");
         }
+    }
+
+    #[test]
+    fn the_switches_of_the_machine_are_found() {
+        let first = |words| search(words, false).first().map(|e| e.id);
+        assert_eq!(first("computer awake"), Some("keep-awake"));
+        assert_eq!(first("new versions"), Some("check-updates"));
     }
 
     #[test]

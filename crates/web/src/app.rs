@@ -322,6 +322,8 @@ fn Main() -> impl IntoView {
         <Show when=move || !welcome.get() fallback=move || view! { <crate::welcome::Welcome on_done=done/> }>
             <crate::layout::Layout/>
         </Show>
+        // The Android app has releases and a button of its own.
+        {crate::phone::get().is_none().then(|| view! { <crate::host::UpdateNotice/> })}
     }
 }
 

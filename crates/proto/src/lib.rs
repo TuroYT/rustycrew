@@ -12,6 +12,7 @@ pub mod crew;
 pub mod dictation;
 pub mod files;
 pub mod git;
+pub mod host;
 pub mod ids;
 pub mod import;
 pub mod keys;
@@ -47,6 +48,7 @@ pub use crew::{
 pub use dictation::*;
 pub use files::*;
 pub use git::*;
+pub use host::*;
 pub use ids::*;
 pub use import::*;
 pub use keys::Keybinding;

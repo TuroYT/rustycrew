@@ -261,6 +261,9 @@ pub struct PrefsData {
     /// A sound when a thread ends or needs something.
     pub notify_sound: bool,
 
+    /// The newer release this device was already told about.
+    pub update_seen: String,
+
     // Usage
     pub usage_metric: UsageMetric,
     pub usage_period: UsagePeriod,
@@ -335,6 +338,7 @@ impl Default for PrefsData {
             notify_only_waiting: false,
             notify_in_app: false,
             notify_sound: true,
+            update_seen: String::new(),
             usage_metric: UsageMetric::Limits,
             usage_period: UsagePeriod::Month,
             usage_show_used: false,

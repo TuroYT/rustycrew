@@ -410,9 +410,11 @@ started without a prompt (`agents/probe`), and any id the user types.
 
 ### Network
 
-RustyCrew calls no address on the internet by itself. The server opens connections to the Connect
-server that the user linked (`server/connect/dial`) and to nothing else. Agents, `git` and `gh` are
-programs of their own, and so are the installers that a person starts from the page of a provider. The Android app asks GitHub for a new version when the user presses the button.
+By itself the server makes one request on the internet: `server/updates` asks GitHub for the latest
+release at start and once a day, while `check_updates` is on. It sends no version and no id. It also
+connects to the Connect server that the user linked (`server/connect/dial`). Agents, `git` and `gh` are
+programs of their own, and so are the installers that a person starts from the page of a provider.
+The Android app asks GitHub for a new version when the user presses the button.
 
 Rate limit resets (`server/resets`) reach the internet only when a device with full access asks.
 For Claude Code, and only with `claude_resets` on, the server reads the sign-in file and calls

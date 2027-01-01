@@ -141,6 +141,7 @@ pub fn General() -> impl IntoView {
             <BrowserProgram/>
         </Block>
         <Block title={t!("Agents and terminals", "Agents et terminaux")}>
+            <crate::host::KeepAwakeRow/>
             <SwitchRow entry=&index::AGENT_TOOLS binding=Server::new(|s| s.agent_tools, |s, v| s.agent_tools = v)/>
             <TextRow
                 words=&index::SHELL
