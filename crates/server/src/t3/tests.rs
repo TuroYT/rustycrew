@@ -223,7 +223,7 @@ fn a_whole_setup_is_previewed() {
     let cafe = line("project:p1");
     assert_eq!(
         told(cafe, "Action “Test”").as_deref(),
-        Some("npm test (runs in each new worktree)")
+        Some("npm test (runs in each new worktree) [test]")
     );
     assert_eq!(
         cafe.notes.len(),
@@ -535,6 +535,7 @@ async fn importing_does_what_the_preview_says_and_nothing_the_second_time() {
         .find(|project| project.name == "Café ☕")
         .unwrap();
     assert_eq!(cafe.actions.len(), 1);
+    assert_eq!(cafe.actions[0].icon, Some(ActionIcon::Test));
     assert_eq!(
         cafe.default_config.as_ref().unwrap().agent.as_str(),
         "codex"

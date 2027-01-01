@@ -365,7 +365,9 @@ pub async fn update(app: &Shared, call: ProjectUpdate) -> Reply<Project> {
         None | Some(AgentBrowser::Unknown) => {}
         known => project.agent_browser = known,
     }
-    project.actions = clean_actions(sent.actions)?;
+    let mut actions = sent.actions;
+    keep_unsaid(&mut actions, &project.actions);
+    project.actions = clean_actions(actions)?;
     if let Some(config) = &sent.default_config
         && !agent_exists(app, &config.agent).await?
     {
@@ -400,6 +402,23 @@ fn clean_name(name: &str) -> Reply<String> {
         )));
     }
     Ok(name.to_owned())
+}
+
+/// An older client says nothing of the picture and the keys: those of the action of the same
+/// name stay.
+fn keep_unsaid(sent: &mut [ProjectAction], stored: &[ProjectAction]) {
+    for action in sent {
+        let name = action.name.trim().to_lowercase();
+        if let Some(known) = stored
+            .iter()
+            .find(|known| known.name.to_lowercase() == name)
+        {
+            action.icon = action.icon.or(known.icon);
+            if action.shortcut.is_none() {
+                action.shortcut.clone_from(&known.shortcut);
+            }
+        }
+    }
 }
 
 pub(crate) fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAction>> {
@@ -451,7 +470,7 @@ pub(crate) fn clean_actions(actions: Vec<ProjectAction>) -> Reply<Vec<ProjectAct
             name: name.to_owned(),
             command: command.to_owned(),
             on_worktree: action.on_worktree,
-            icon: action.icon,
+            icon: action.icon.filter(|icon| *icon != ActionIcon::Play),
             shortcut,
         });
     }
@@ -542,6 +561,38 @@ mod tests {
             command: command.into(),
             ..ProjectAction::default()
         }
+    }
+
+    #[test]
+    fn what_an_older_client_does_not_say_stays() {
+        let stored = [ProjectAction {
+            icon: Some(ActionIcon::Test),
+            shortcut: Some("mod+shift+u".into()),
+            ..action("Dev", "run")
+        }];
+        let mut sent = [action(" dev ", "run all"), action("New", "x")];
+        keep_unsaid(&mut sent, &stored);
+        assert_eq!(sent[0].icon, Some(ActionIcon::Test));
+        assert_eq!(sent[0].shortcut.as_deref(), Some("mod+shift+u"));
+        assert_eq!((sent[1].icon, &sent[1].shortcut), (None, &None));
+        // Saying so does change them.
+        let mut said = [ProjectAction {
+            icon: Some(ActionIcon::Play),
+            shortcut: Some(String::new()),
+            ..action("Dev", "run")
+        }];
+        keep_unsaid(&mut said, &stored);
+        let clean = clean_actions(said.to_vec()).unwrap();
+        assert_eq!((clean[0].icon, &clean[0].shortcut), (None, &None));
+    }
+
+    #[test]
+    fn a_picture_of_a_newer_peer_is_not_an_error() {
+        let read = |json: &str| serde_json::from_str::<ProjectAction>(json).unwrap().icon;
+        let with = r#"{"name":"a","command":"b","icon":"test"}"#;
+        assert_eq!(read(with), Some(ActionIcon::Test));
+        assert_eq!(read(r#"{"name":"a","command":"b","icon":"rocket"}"#), None);
+        assert_eq!(read(r#"{"name":"a","command":"b"}"#), None);
     }
 
     #[test]

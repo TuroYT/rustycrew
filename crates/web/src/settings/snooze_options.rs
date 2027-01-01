@@ -6,7 +6,7 @@ use super::save::{Saver, Status, use_saver};
 use crate::app::use_app;
 use crate::ui::{Button, Icon, IconButton, Select, SelectOption, Size};
 use leptos::prelude::*;
-use rustycrew_i18n::{t, tf};
+use rustycrew_i18n::{plural, t, tf};
 use rustycrew_proto::{MAX_SNOOZE_MINUTES, MAX_SNOOZE_PRESETS, SnoozeDay, SnoozePreset};
 
 const HOUR: u32 = 60;
@@ -250,10 +250,20 @@ fn Duration(
         }
     };
     let units = Signal::derive(move || {
+        let amount = minutes.get() / unit.get();
         vec![
-            SelectOption::new("1", t!("minutes", "minutes")),
-            SelectOption::new(HOUR.to_string(), t!("hours", "heures")),
-            SelectOption::new(DAY.to_string(), t!("days", "jours")),
+            SelectOption::new(
+                "1",
+                plural!(amount, ["minute", "minutes"], ["minute", "minutes"]),
+            ),
+            SelectOption::new(
+                HOUR.to_string(),
+                plural!(amount, ["hour", "hours"], ["heure", "heures"]),
+            ),
+            SelectOption::new(
+                DAY.to_string(),
+                plural!(amount, ["day", "days"], ["jour", "jours"]),
+            ),
         ]
     });
     view! {

@@ -2,14 +2,16 @@
 
 use crate::app::App;
 use crate::keys::Stroke;
+use crate::new_thread;
+use crate::router::Route;
 use crate::ui::Icon;
 use leptos::prelude::*;
 use rustycrew_i18n::t;
 use rustycrew_proto::shortcuts::{Context, action_chord};
 use rustycrew_proto::{ActionIcon, ProjectAction};
 
-pub fn icon(of: ActionIcon) -> Icon {
-    match of {
+pub fn icon(of: Option<ActionIcon>) -> Icon {
+    match of.unwrap_or_default() {
         ActionIcon::Play => Icon::Play,
         ActionIcon::Test => Icon::FlaskConical,
         ActionIcon::Lint => Icon::ListTodo,
@@ -59,8 +61,12 @@ pub fn under_keys(app: App, stroke: &Stroke, context: &Context) -> Option<impl F
     if !untrack(|| app.shell.full_access()) {
         return None;
     }
-    let id = untrack(|| app.current_project())?;
-    let project = untrack(|| app.shell.project(&id))?;
+    // A new thread whose address names no project still has one, as in the palette.
+    let project = untrack(|| match app.router.workspace.get() {
+        Route::New { project } => new_thread::project_of(app, project.as_ref()),
+        _ => app.shell.project(&app.current_project()?),
+    })?;
+    let id = project.id.clone();
     let command = under(&project.actions, stroke, context)?.command.clone();
     Some(move || app.open_terminal(&id, Some(command)))
 }
