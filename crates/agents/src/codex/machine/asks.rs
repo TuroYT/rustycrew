@@ -4,10 +4,14 @@ use super::*;
 
 impl Machine {
     pub(super) fn respond(&mut self, request_id: &str, answer: RequestAnswer) {
+        if self.decide_plan(request_id, &answer) {
+            return;
+        }
         // Codex may have stopped waiting meanwhile.
         let Some(ask) = self.asks.remove(request_id) else {
             return;
         };
+        let answer = self.remember(ask.grants, answer);
         let (response, feedback) = decide(&ask.kind, answer);
         let text = feedback.filter(|text| !text.trim().is_empty());
         let turn = self.turn.as_ref().and_then(|turn| turn.id.clone());
@@ -48,6 +52,7 @@ impl Machine {
         &mut self,
         id: Value,
         kind: AskKind,
+        grants: Vec<String>,
         item_key: Option<String>,
         body: RequestBody,
     ) {
@@ -56,7 +61,7 @@ impl Machine {
             self.emit(AgentEvent::TurnStarted);
         }
         let key = id.to_string();
-        self.asks.insert(key.clone(), Ask { id, kind });
+        self.asks.insert(key.clone(), Ask { id, kind, grants });
         self.emit(AgentEvent::Request {
             id: key,
             item_key,
@@ -88,6 +93,9 @@ impl Machine {
             }
             (None, _) => ("shell", ToolKind::Command, items::command_title(command)),
         };
+        // Codex keeps a command that is allowed for the conversation to the sandbox it was
+        // allowed in, so this one is its own to remember.
+        let session = can_allow_session(params) && !self.is_planning();
         let body = RequestBody::Approval {
             tool: tool.to_owned(),
             kind,
@@ -95,17 +103,25 @@ impl Machine {
             reason: reason(params),
             input: asked_command(params),
             changes: Vec::new(),
-            can_allow_session: can_allow_session(params),
+            can_allow_session: session,
             can_allow_project: false,
         };
-        let kind = AskKind::Decision {
-            session: can_allow_session(params),
-        };
         let item_key = self.row_of(params);
-        self.ask(id, kind, item_key, body);
+        self.ask(
+            id,
+            AskKind::Decision { session },
+            Vec::new(),
+            item_key,
+            body,
+        );
     }
 
     pub(super) fn file_approval(&mut self, id: Value, params: &Value) {
+        let grants = self.patch_grants(params);
+        if self.accepts_patch(params) || self.is_granted(&grants) {
+            return self.reply(id, Ok(json!({ "decision": "accept" })));
+        }
+        let session = can_allow_session(params) && !grants.is_empty() && !self.is_planning();
         let item_key = self.row_of(params);
         let changes = match item_key.as_ref().and_then(|key| self.rows.get(key)) {
             Some(Row::Tool(call)) => call.changes.clone(),
@@ -126,13 +142,10 @@ impl Machine {
             reason,
             input: Value::Null,
             changes,
-            can_allow_session: can_allow_session(params),
+            can_allow_session: session,
             can_allow_project: false,
         };
-        let kind = AskKind::Decision {
-            session: can_allow_session(params),
-        };
-        self.ask(id, kind, item_key, body);
+        self.ask(id, AskKind::Decision { session }, grants, item_key, body);
     }
 
     /// Codex asks before an MCP tool runs, in the words of an MCP server asking for
@@ -156,6 +169,11 @@ impl Machine {
             Value::Array(modes) => modes.iter().any(|mode| mode == "session"),
             _ => false,
         };
+        let grants = vec![format!("tool:{}", json!([server, tool]))];
+        if self.is_granted(&grants) {
+            return self.reply(id, Ok(json!({ "action": "accept", "content": null })));
+        }
+        let persist = persist && !self.is_planning();
         let body = RequestBody::Approval {
             tool: format!("mcp__{server}__{tool}"),
             kind: ToolKind::Mcp,
@@ -166,10 +184,17 @@ impl Machine {
             can_allow_session: persist,
             can_allow_project: false,
         };
-        self.ask(id, AskKind::ToolCall { persist }, None, body);
+        let grants = if persist { grants } else { Vec::new() };
+        self.ask(id, AskKind::ToolCall { persist }, grants, None, body);
     }
 
     pub(super) fn permissions_approval(&mut self, id: Value, params: &Value) {
+        let wanted = &params["permissions"];
+        // Relative places in it are taken from the folder.
+        let grants = vec![format!("rights:{}", json!([params["cwd"], wanted]))];
+        if self.is_granted(&grants) {
+            return self.reply(id, Ok(json!({ "permissions": wanted, "scope": "turn" })));
+        }
         let body = RequestBody::Approval {
             tool: "permissions".to_owned(),
             kind: ToolKind::Other,
@@ -177,12 +202,12 @@ impl Machine {
             reason: reason(params),
             input: params["permissions"].clone(),
             changes: Vec::new(),
-            can_allow_session: true,
+            can_allow_session: !self.is_planning(),
             can_allow_project: false,
         };
         let kind = AskKind::Permissions(params["permissions"].clone());
         let item_key = self.row_of(params);
-        self.ask(id, kind, item_key, body);
+        self.ask(id, kind, grants, item_key, body);
     }
 
     pub(super) fn questions(&mut self, id: Value, params: &Value) {
@@ -203,6 +228,7 @@ impl Machine {
         self.ask(
             id,
             AskKind::Questions(ids),
+            Vec::new(),
             item_key,
             RequestBody::Questions { questions },
         );

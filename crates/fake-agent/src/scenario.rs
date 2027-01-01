@@ -183,6 +183,10 @@ pub trait Stage {
     fn ask(&mut self, questions: &[Question]) -> Step<Option<Vec<String>>>;
     /// An approval may change [`Stage::policy`].
     fn propose(&mut self, plan: &str) -> Step<Verdict>;
+    /// Whether the turn goes on once the user decided on a plan. Otherwise the plan ends it.
+    fn waits_for_decision(&self) -> bool {
+        true
+    }
     fn todo(&mut self, steps: &[(&str, Progress)]) -> Step;
 
     /// What happens until [`Stage::leave`] belongs to a subagent.
@@ -562,7 +566,11 @@ fn ask(stage: &mut dyn Stage) -> Step {
 
 fn plan(stage: &mut dyn Stage, prompt: &str) -> Step {
     think(stage, "This deserves a plan.")?;
-    match stage.propose(PLAN)? {
+    let verdict = stage.propose(PLAN)?;
+    if !stage.waits_for_decision() {
+        return Ok(());
+    }
+    match verdict {
         Verdict::Yes if stage.policy().planning => say(
             stage,
             "The plan is approved, but I may still not change files.",

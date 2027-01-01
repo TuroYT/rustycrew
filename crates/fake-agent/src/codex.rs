@@ -15,10 +15,12 @@
 //! - `/probe`: requests the client cannot answer itself, then a permissions request
 //! - `/mcp`: the question Codex asks before an MCP server's tool runs
 //!
+//! A goal takes two turns after the one that set it, or never ends when it says `forever`.
+//!
 //! Environment: `RUSTYCREW_FAKE_SIGNED_OUT` (not signed in), `RUSTYCREW_FAKE_MANAGED`
 //! (permissions the user did not choose), `RUSTYCREW_FAKE_STARTED_FIRST` (`turn/started`
 //! before the answer to `turn/start`), `RUSTYCREW_FAKE_PAGE` (models per page),
-//! `RUSTYCREW_FAKE_NO_STEER` (a turn that cannot take messages), `RUSTYCREW_FAKE_MODEL` (the
+//! `RUSTYCREW_FAKE_OLD` (no goals and no compacting on request), `RUSTYCREW_FAKE_NO_STEER` (a turn that cannot take messages), `RUSTYCREW_FAKE_MODEL` (the
 //! model that the user's configuration names).
 
 mod data;
@@ -68,7 +70,22 @@ struct Settings {
     reviewer: String,
     /// Camel case, as turns and thread responses write it.
     sandbox: String,
+    /// In plan mode, which lasts until a turn names the other one.
+    plans: bool,
 }
+
+/// What Codex works on by itself, turn after turn.
+#[derive(Clone, Debug)]
+struct Goal {
+    objective: String,
+    status: String,
+    turns: u64,
+}
+
+/// What `thread/compact/start` puts in the place of a message.
+const COMPACT: &str = "\0compact";
+/// How the client tells that a plan is approved.
+const APPROVED: &str = "The user approved your plan.";
 
 /// The text being written.
 struct Message {
@@ -142,6 +159,8 @@ struct Codex {
     allowed: HashSet<&'static str>,
     turn_tokens: u64,
     background: Option<Instant>,
+    goal: Option<Goal>,
+    old: bool,
 }
 
 impl Codex {
@@ -173,6 +192,7 @@ impl Codex {
                 approval: "on-request".to_owned(),
                 reviewer: "user".to_owned(),
                 sandbox: "workspaceWrite".to_owned(),
+                plans: false,
             },
             managed: flag("RUSTYCREW_FAKE_MANAGED"),
             started_first: flag("RUSTYCREW_FAKE_STARTED_FIRST"),
@@ -196,6 +216,8 @@ impl Codex {
             allowed: HashSet::new(),
             turn_tokens: 0,
             background: None,
+            goal: None,
+            old: flag("RUSTYCREW_FAKE_OLD"),
         }
     }
 
@@ -251,6 +273,8 @@ impl Codex {
             "/stale" => self.stale(),
             "/probe" => self.probe(),
             "/mcp" => self.mcp_tool(),
+            COMPACT => self.compact().map(|()| Finish::Done),
+            text if text.starts_with(APPROVED) => play(self, "edit").map(Finish::from),
             _ => play(self, prompt).map(Finish::from),
         };
         match finish {
@@ -295,6 +319,81 @@ impl Codex {
             "turn/completed",
             json!({ "threadId": self.thread_id(), "turn": done }),
         ));
+        // After a stop, Codex waits for the next message of the user.
+        if status == "completed" {
+            self.pursue();
+        }
+    }
+
+    /// Begins the next turn of an active goal soon.
+    fn pursue(&mut self) {
+        let active = self
+            .goal
+            .as_ref()
+            .is_some_and(|goal| goal.status == "active");
+        if active && !self.settings.plans && self.turn.is_none() {
+            self.background = Some(Instant::now() + scaled(Duration::from_millis(50)));
+        }
+    }
+
+    fn tell_goal(&self) {
+        let goal = self.goal_now();
+        send(&notification(
+            "thread/goal/updated",
+            json!({ "threadId": self.thread_id(), "turnId": self.turn, "goal": goal }),
+        ));
+    }
+
+    fn goal_now(&self) -> Value {
+        self.goal.as_ref().map_or(Value::Null, |goal| {
+            json!({
+                "threadId": self.thread_id(), "objective": goal.objective, "status": goal.status,
+                "tokenBudget": null, "tokensUsed": goal.turns * 15, "timeUsedSeconds": 1,
+                "createdAt": 4_000_000_000_i64, "updatedAt": 4_000_000_000_i64,
+            })
+        })
+    }
+
+    fn set_goal(&mut self, params: &Value) -> Result<Value, (i64, String)> {
+        let objective = params["objective"].as_str();
+        if objective.is_some_and(|text| text.trim().is_empty()) {
+            return Err((
+                INVALID_REQUEST,
+                "goal objective must not be empty".to_owned(),
+            ));
+        }
+        if let Some(objective) = objective {
+            self.goal = Some(Goal {
+                objective: objective.to_owned(),
+                status: "active".to_owned(),
+                turns: 0,
+            });
+        }
+        let Some(goal) = &mut self.goal else {
+            return Err((INVALID_REQUEST, "no goal is set".to_owned()));
+        };
+        if let Some(status) = params["status"].as_str() {
+            status.clone_into(&mut goal.status);
+        }
+        self.tell_goal();
+        self.pursue();
+        Ok(json!({ "goal": self.goal_now() }))
+    }
+
+    /// Codex would stop a turn that runs to do this, so nobody may ask then.
+    fn start_compacting(&mut self) -> Result<Value, (i64, String)> {
+        if self.turn.is_some() {
+            return Err((
+                INVALID_REQUEST,
+                "this would stop the running turn".to_owned(),
+            ));
+        }
+        self.turns += 1;
+        let turn = format!("turn-{}", self.turns);
+        self.announce = Some(turn.clone());
+        self.turn = Some(turn);
+        self.queue.push_back(COMPACT.to_owned());
+        Ok(json!({}))
     }
 
     fn report_tokens(&mut self) {
@@ -327,9 +426,24 @@ impl Codex {
         self.turns += 1;
         let turn = format!("turn-{}", self.turns);
         self.begin_turn(&turn);
+        let text = match &mut self.goal {
+            Some(goal) if goal.status == "active" => {
+                goal.turns += 1;
+                let text = format!("Step {} towards: {}", goal.turns, goal.objective);
+                if goal.turns == 2 && !goal.objective.contains("forever") {
+                    goal.status = "complete".to_owned();
+                }
+                self.tell_goal();
+                text
+            }
+            // Paused after this turn was planned.
+            Some(_) => "Nothing to do for the goal.".to_owned(),
+            None => "The background task is done.".to_owned(),
+        };
         let told = self
             .open(Channel::Answer)
-            .and_then(|()| self.write("The background task is done."))
+            .and_then(|()| self.write(&text))
+            .and_then(|()| self.pause(scaled(Duration::from_millis(50))))
             .and_then(|()| self.close());
         match told {
             Ok(()) => self.complete("completed", &Value::Null),
@@ -612,6 +726,14 @@ impl Codex {
             "turn/start" => self.start_turn(params),
             "turn/steer" => self.steer(params),
             "turn/interrupt" => self.interrupt(params),
+            "thread/compact/start" if !self.old => self.start_compacting(),
+            "thread/goal/get" if !self.old => Ok(json!({ "goal": self.goal_now() })),
+            "thread/goal/set" if !self.old => self.set_goal(params),
+            "thread/goal/clear" if !self.old => {
+                let cleared = self.goal.take().is_some();
+                self.background = None;
+                Ok(json!({ "cleared": cleared }))
+            }
             other => Err((NOT_FOUND, format!("Method not found: {other}"))),
         };
         match result {
@@ -698,6 +820,7 @@ impl Codex {
             "model": settings.model, "modelProvider": "fake", "cwd": self.cwd,
             "approvalPolicy": settings.approval, "approvalsReviewer": settings.reviewer,
             "sandbox": { "type": settings.sandbox }, "reasoningEffort": settings.effort,
+            "collaborationMode": { "mode": "default" },
         }))
     }
 
@@ -794,6 +917,23 @@ impl Codex {
         }
         if let Some(effort) = text("effort") {
             next.effort = effort;
+        }
+        let collaboration = &params["collaborationMode"];
+        if !collaboration.is_null() {
+            next.plans = match collaboration["mode"].as_str() {
+                Some("plan") => true,
+                Some("default") => false,
+                other => return Err(unknown("collaborationMode", other.unwrap_or_default())),
+            };
+            // They win over the fields of the turn.
+            let settings = &collaboration["settings"];
+            let Some(model) = settings["model"].as_str() else {
+                return Err((INVALID_PARAMS, "missing field `model`".to_owned()));
+            };
+            model.clone_into(&mut next.model);
+            if let Some(effort) = settings["reasoning_effort"].as_str() {
+                effort.clone_into(&mut next.effort);
+            }
         }
         if !data::takes_effort(&next.model, &next.effort) {
             return Err((
@@ -1007,9 +1147,9 @@ impl Stage for Codex {
         let on_request = settings.approval == "on-request";
         Policy {
             // Patches inside the sandbox go through unless Codex is told to ask for all.
-            edits: never || on_request,
+            edits: (never || on_request) && settings.sandbox != "readOnly",
             commands: never || (on_request && settings.reviewer == "auto_review"),
-            planning: false,
+            planning: settings.plans,
         }
     }
 
@@ -1227,6 +1367,10 @@ impl Stage for Codex {
         self.event("item/plan/delta", json!({ "itemId": id, "delta": plan }));
         self.event("item/completed", json!({ "item": item(plan) }));
         Ok(Verdict::Yes)
+    }
+
+    fn waits_for_decision(&self) -> bool {
+        !self.settings.plans
     }
 
     fn todo(&mut self, steps: &[(&str, Progress)]) -> Step {

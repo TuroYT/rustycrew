@@ -5,6 +5,9 @@
 
 mod agents;
 mod asks;
+pub(crate) mod commands;
+mod grants;
+mod plan;
 mod rows;
 
 use super::{
@@ -42,6 +45,8 @@ pub(super) struct Config {
     pub effort: Option<String>,
     pub service_tier: Option<String>,
     pub mode: PermissionMode,
+    /// Codex proposes a plan and changes nothing.
+    pub plan: bool,
 }
 
 impl Config {
@@ -57,9 +62,21 @@ impl Config {
             effort: chosen(effort),
             service_tier: chosen(service_tier),
             mode,
+            plan: false,
         }
     }
+
+    pub fn planning(self, plan: bool) -> Self {
+        Self { plan, ..self }
+    }
+
+    fn rights(&self) -> Rights {
+        (self.mode, self.plan)
+    }
 }
+
+/// What decides on the rights of Codex: the permission mode, and whether it plans.
+type Rights = (PermissionMode, bool);
 
 /// How the thread starts, apart from its settings.
 #[derive(Clone, Debug, Default)]
@@ -80,8 +97,8 @@ struct Policy {
     sandbox_type: &'static str,
 }
 
-/// Codex asks about patches unless it is told never to, so a mode that only lets edits
-/// through has no equivalent: it is not offered.
+/// Codex has no mode that lets edits through and asks about commands. It is told to ask about
+/// everything, and the questions about edits are answered here: see `grants`.
 fn policy(mode: PermissionMode) -> Policy {
     match mode {
         PermissionMode::Supervised | PermissionMode::AcceptEdits | PermissionMode::Unknown => {
@@ -107,6 +124,24 @@ fn policy(mode: PermissionMode) -> Policy {
     }
 }
 
+/// While it plans, Codex can write nowhere, and a person decides on what it asks for.
+fn policy_of((mode, plan): Rights) -> Policy {
+    let own = policy(mode);
+    if !plan {
+        return own;
+    }
+    Policy {
+        approval: if own.approval == "untrusted" {
+            own.approval
+        } else {
+            "on-request"
+        },
+        reviewer: "user",
+        sandbox: "read-only",
+        sandbox_type: "readOnly",
+    }
+}
+
 /// What a request in flight is for.
 #[derive(Debug)]
 pub(super) enum Tag {
@@ -123,6 +158,8 @@ pub(super) enum Tag {
     Interrupt,
     /// What the user said when refusing something.
     Feedback,
+    Compact,
+    Goal(commands::Step),
 }
 
 /// What to send, in order.
@@ -152,7 +189,9 @@ pub(super) struct Effects {
 /// What the running conversation is set to, as far as Codex was told.
 #[derive(Debug, Default)]
 struct Applied {
-    mode: Option<PermissionMode>,
+    rights: Option<Rights>,
+    /// Whether Codex is in its own plan mode, which lasts until it is told otherwise.
+    plans: Option<bool>,
     model: Option<String>,
     effort: Option<String>,
     service_tier: Option<String>,
@@ -193,6 +232,16 @@ struct Turn {
     usage: Option<TokenUsage>,
     model: Option<String>,
     error: Option<Failure>,
+    /// It was begun to plan.
+    planning: bool,
+    /// The plan that Codex wrote in this turn, and its row.
+    proposal: Option<plan::Proposal>,
+    /// Codex is done, and the user has yet to decide on its plan: the id of that request.
+    waits: Option<String>,
+    /// It carries out a command, and cannot be steered.
+    command: bool,
+    /// The goal becomes active once Codex works on it.
+    activates: bool,
 }
 
 #[derive(Debug)]
@@ -233,6 +282,8 @@ struct Ask {
     /// As Codex sent it.
     id: Value,
     kind: AskKind,
+    /// What allowing it for the whole conversation is remembered under.
+    grants: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -254,8 +305,8 @@ pub(super) struct Machine {
     held: Vec<Prompt>,
     /// Turns that did not complete. Whoever sent messages into them has them back.
     given_back: BTreeSet<u64>,
-    /// The mode the conversation was asked to start with.
-    asked_mode: PermissionMode,
+    /// The rights the conversation was asked to start with.
+    asked: Rights,
     /// The conversation was not opened with the usual model, as far as is known.
     may_differ: bool,
     /// Keyed by `turn id/item id`.
@@ -263,6 +314,15 @@ pub(super) struct Machine {
     /// Agents that Codex started, by their conversation.
     children: BTreeMap<String, agents::Child>,
     asks: BTreeMap<String, Ask>,
+    /// The files that each announced patch touches, as Codex wrote them, by row.
+    patches: BTreeMap<String, Vec<String>>,
+    /// What the user allowed for the whole conversation.
+    granted: BTreeSet<String>,
+    /// Plans shown so far.
+    plans: u64,
+    /// The state of the goal, in the words of Codex.
+    goal: Option<String>,
+    opened_at: Millis,
     meter: Meter,
     fatal: Option<String>,
     closed: bool,
@@ -275,7 +335,7 @@ impl Machine {
         Self {
             root: Root::new(cwd),
             cwd: cwd.to_string_lossy().into_owned(),
-            asked_mode: config.mode,
+            asked: config.rights(),
             may_differ: false,
             config,
             start,
@@ -293,6 +353,11 @@ impl Machine {
             rows: BTreeMap::new(),
             children: BTreeMap::new(),
             asks: BTreeMap::new(),
+            patches: BTreeMap::new(),
+            granted: BTreeSet::new(),
+            plans: 0,
+            goal: None,
+            opened_at: 0,
             meter: Meter::default(),
             fatal: None,
             closed: false,
@@ -402,8 +467,16 @@ impl Machine {
                 effort,
                 tuning,
                 mode,
-                ..
-            } => self.config = Config::new(model, effort, tuning.service_tier, mode),
+                plan,
+            } => {
+                let before = self.config.rights();
+                self.config = Config::new(model, effort, tuning.service_tier, mode).planning(plan);
+                if self.config.rights() != before {
+                    self.pause_goal(
+                        "The goal is paused, because the permissions changed. Send `/goal resume` to go on with the new ones.",
+                    );
+                }
+            }
             // Ending the process is the driver's work.
             AgentCommand::Shutdown => {
                 if self.turn.as_ref().is_some_and(|turn| turn.sent) {
@@ -438,13 +511,29 @@ impl Machine {
         if self.held.is_empty() || turn.interrupting {
             return;
         }
+        // A command is a turn of its own. What follows it waits for its end.
+        let command = self.held.iter().position(commands::is_command);
         if !turn.sent {
             turn.sent = true;
-            let prompts = std::mem::take(&mut self.held);
-            turn.joined = prompts.len().saturating_sub(1);
+            if command == Some(0) {
+                let prompt = self.held.remove(0);
+                return self.run_command(&thread, &prompt);
+            }
+            let prompts = self.take_held(command);
+            turn_joined(&mut self.turn, prompts.len().saturating_sub(1));
             self.begin(&thread, &prompts);
-        } else if let Some(id) = turn.id.clone() {
-            let prompts = std::mem::take(&mut self.held);
+        } else if turn.waits.is_some() {
+            self.withdraw_plan();
+            if command == Some(0) {
+                return self.finish_turn(TurnStatus::Completed, None);
+            }
+            // What the user says about the plan instead of deciding on it.
+            let prompts = self.take_held(command);
+            turn_joined(&mut self.turn, prompts.len());
+            self.go_on(&prompts);
+        } else if let Some(id) = turn.id.clone().filter(|_| !turn.command) {
+            let prompts = self.take_held(command);
+            let Some(turn) = &mut self.turn else { return };
             let texts = prompts.iter().map(|prompt| prompt.text.clone());
             turn.steers.extend(texts);
             for prompt in prompts {
@@ -453,13 +542,30 @@ impl Machine {
         }
     }
 
+    /// The messages that wait, up to the first command among them.
+    fn take_held(&mut self, command: Option<usize>) -> Vec<Prompt> {
+        let end = command.unwrap_or(self.held.len());
+        self.held.drain(..end).collect()
+    }
+
     fn begin(&mut self, thread: &str, prompts: &[Prompt]) {
+        if let Some(turn) = &mut self.turn {
+            turn.planning = self.config.plan;
+        }
         let mut params = json!({
             "threadId": thread,
             "input": prompts.iter().flat_map(input).collect::<Vec<_>>(),
             "summary": "auto",
         });
-        for (name, value) in self.overrides() {
+        let over = self.overrides();
+        if self.config.plan && !over.contains_key("collaborationMode") {
+            // None of it was sent.
+            self.applied = Applied::default();
+            let why =
+                "Codex did not say which model it runs, and needs one to plan. Choose a model.";
+            return self.finish_turn(TurnStatus::Failed, Some(why.to_owned().into()));
+        }
+        for (name, value) in over {
             params[name] = value;
         }
         self.call(Tag::StartTurn, "turn/start", params);
@@ -479,15 +585,16 @@ impl Machine {
     /// user's own configuration says about the sandbox.
     fn overrides(&mut self) -> Map<String, Value> {
         let mut over = Map::new();
-        if self.applied.mode != Some(self.config.mode) {
-            let policy = policy(self.config.mode);
+        let rights = self.config.rights();
+        if self.applied.rights != Some(rights) {
+            let policy = policy_of(rights);
             over.insert("approvalPolicy".into(), policy.approval.into());
             over.insert("approvalsReviewer".into(), policy.reviewer.into());
             over.insert(
                 "sandboxPolicy".into(),
                 json!({ "type": policy.sandbox_type }),
             );
-            self.applied.mode = Some(self.config.mode);
+            self.applied.rights = Some(rights);
         }
         let model = self
             .config
@@ -512,6 +619,24 @@ impl Machine {
         {
             over.insert("serviceTier".into(), tier.clone().into());
             self.applied.service_tier = Some(tier.clone());
+        }
+        // Codex stays in its plan mode until it is told to leave it.
+        if let Some(model) = model
+            && (self.config.plan || self.applied.plans != Some(false))
+        {
+            let effort = self.applied.effort.clone();
+            over.insert(
+                "collaborationMode".into(),
+                json!({
+                    "mode": if self.config.plan { "plan" } else { "default" },
+                    "settings": {
+                        "model": model,
+                        "reasoning_effort": effort,
+                        "developer_instructions": null,
+                    },
+                }),
+            );
+            self.applied.plans = Some(self.config.plan);
         }
         over
     }
@@ -546,9 +671,11 @@ impl Machine {
 
     fn interrupt(&mut self) {
         self.held.clear();
+        // Otherwise Codex goes on with it by itself.
+        self.pause_goal("The goal is paused. Send `/goal resume` to go on with it.");
         let Some(turn) = &mut self.turn else { return };
         turn.interrupting = true;
-        if !turn.sent {
+        if !turn.sent || turn.waits.is_some() {
             return self.finish_turn(TurnStatus::Interrupted, None);
         }
         self.cancel_asks();
@@ -570,6 +697,12 @@ impl Machine {
         turn.interrupt_sent = true;
         let params = json!({ "threadId": thread, "turnId": id });
         self.call(Tag::Interrupt, "turn/interrupt", params);
+    }
+}
+
+fn turn_joined(turn: &mut Option<Turn>, count: usize) {
+    if let Some(turn) = turn {
+        turn.joined = count;
     }
 }
 
@@ -627,6 +760,8 @@ impl Machine {
             Tag::Steer(prompt, turn) => self.steered(prompt, turn, answer),
             // The turn is over already, which turn/completed tells.
             Tag::Interrupt => {}
+            Tag::Compact => self.compact_asked(answer),
+            Tag::Goal(step) => self.goal_answered(step, answer),
             Tag::Feedback => {
                 if answer.is_err() {
                     self.notice(
@@ -674,9 +809,9 @@ impl Machine {
     }
 
     fn thread_request(&mut self) -> (&'static str, Value) {
-        self.asked_mode = self.config.mode;
+        self.asked = self.config.rights();
         self.may_differ = self.config.model.is_some() || self.start.resume.is_some();
-        let policy = policy(self.config.mode);
+        let policy = policy_of(self.asked);
         let mut params = json!({
             "cwd": self.cwd,
             "approvalPolicy": policy.approval,
@@ -734,15 +869,21 @@ impl Machine {
         };
         self.applied = Applied {
             // The user may have chosen another one meanwhile: the first turn then says so.
-            mode: Some(self.asked_mode),
+            rights: Some(self.asked),
+            // One that was resumed can have been left while it planned.
+            plans: Some(response["collaborationMode"]["mode"] == "plan"),
             model: self.base.model.clone(),
             effort: self.base.effort.clone(),
             service_tier: text("serviceTier"),
         };
         self.thread = Some(id.to_owned());
+        self.opened_at = now();
         self.check_policy(&response);
         self.emit(AgentEvent::SessionReady {
             native_id: id.to_owned(),
+        });
+        self.emit(AgentEvent::Commands {
+            commands: commands::list(),
         });
         self.publish_models();
         self.release_prompts();
@@ -750,7 +891,7 @@ impl Machine {
 
     /// The user's own configuration may override what was asked for.
     fn check_policy(&mut self, response: &Value) {
-        let asked = policy(self.asked_mode);
+        let asked = policy_of(self.asked);
         let differs = |value: &Value, asked: &str| !value.is_null() && value != asked;
         let (approval, sandbox) = (&response["approvalPolicy"], &response["sandbox"]["type"]);
         if differs(approval, asked.approval)
@@ -824,6 +965,7 @@ impl Machine {
                     let count = std::mem::take(&mut turn.joined);
                     self.prompts_read(count);
                 }
+                self.goal_begun();
                 self.turn_known();
             }
             Err(error) => {
@@ -956,9 +1098,13 @@ impl Machine {
             "turn/completed" => self.turn_completed(&params["turn"]),
             "item/started" if self.current(params) => self.item_started(params),
             "item/completed" if self.current(params) => self.item_completed(params),
+            // The card of a plan comes whole.
+            "item/plan/delta" if self.turn.as_ref().is_some_and(|turn| turn.planning) => {}
             "item/agentMessage/delta" | "item/plan/delta" if self.current(params) => {
                 self.text_delta(params, false);
             }
+            "thread/goal/updated" => self.goal_updated(&params["goal"]),
+            "thread/goal/cleared" => self.goal = None,
             "item/reasoning/summaryTextDelta" if self.current(params) => {
                 self.text_delta(params, true);
             }
@@ -994,6 +1140,10 @@ impl Machine {
                 mine.id = id;
                 self.turn_known();
             }
+            Some(mine) if mine.waits.is_some() => {
+                mine.id = id;
+                self.withdraw_plan();
+            }
             Some(_) => {}
         }
     }
@@ -1001,7 +1151,10 @@ impl Machine {
     fn turn_completed(&mut self, turn: &Value) {
         let Some(mine) = &self.turn else { return };
         let said = turn["id"].as_str();
-        if !mine.sent || said.is_some_and(|said| mine.id.as_deref().is_some_and(|id| id != said)) {
+        if !mine.sent
+            || mine.waits.is_some()
+            || said.is_some_and(|said| mine.id.as_deref().is_some_and(|id| id != said))
+        {
             return;
         }
         let stored = mine.error.clone();
@@ -1017,16 +1170,31 @@ impl Machine {
             Some("inProgress") => return,
             _ => (TurnStatus::Completed, None),
         };
-        self.finish_turn(status, error);
+        if status != TurnStatus::Completed || !self.ask_about_plan() {
+            self.finish_turn(status, error);
+        }
     }
 
     fn finish_turn(&mut self, status: TurnStatus, error: Option<Failure>) {
+        self.withdraw_plan();
         let Some(turn) = self.turn.take() else { return };
         if status != TurnStatus::Completed || turn.interrupting {
             self.given_back.insert(self.turns);
             self.held.clear();
         }
         self.cancel_asks();
+        self.close_rows();
+        self.emit(AgentEvent::TurnEnded {
+            status,
+            error,
+            usage: turn.usage,
+            model: turn.model.or_else(|| self.applied.model.clone()),
+        });
+        self.resume_held();
+    }
+
+    fn close_rows(&mut self) {
+        self.patches.clear();
         let now = now();
         for (key, row) in std::mem::take(&mut self.rows) {
             match row {
@@ -1040,13 +1208,6 @@ impl Machine {
                 Row::Text(_) | Row::Tool(_) => {}
             }
         }
-        self.emit(AgentEvent::TurnEnded {
-            status,
-            error,
-            usage: turn.usage,
-            model: turn.model.or_else(|| self.applied.model.clone()),
-        });
-        self.resume_held();
     }
 
     fn plan_updated(&mut self, params: &Value) {

@@ -345,6 +345,7 @@ async fn codex(launch: &Launch, folder: &Path, found: &mut Probe) {
         return;
     }
     found.status = AgentStatus::Ready;
+    found.commands = crate::codex::commands::list();
     // `isDefault` is what Codex recommends. The user may have named another one.
     let asked = talk.call("config/read", json!({ "includeLayers": false }));
     if let Ok(Ok(answer)) = timeout(CHOICE_LIMIT, asked).await

@@ -131,17 +131,15 @@ fn agents() -> Vec<AgentInfo> {
             commands: Vec::new(),
             capabilities: Capabilities {
                 fork: false,
-                modes: vec![PermissionMode::Supervised, PermissionMode::FullAccess],
-                disabled_modes: vec![
-                    DisabledMode {
-                        mode: PermissionMode::AcceptEdits,
-                        reason: "Codex asks for edits and commands alike.".into(),
-                    },
-                    DisabledMode {
-                        mode: PermissionMode::Auto,
-                        reason: "Your Codex plan has no reviewer.".into(),
-                    },
+                modes: vec![
+                    PermissionMode::Supervised,
+                    PermissionMode::AcceptEdits,
+                    PermissionMode::FullAccess,
                 ],
+                disabled_modes: vec![DisabledMode {
+                    mode: PermissionMode::Auto,
+                    reason: "Your Codex plan has no reviewer.".into(),
+                }],
                 ..capabilities
             },
         },

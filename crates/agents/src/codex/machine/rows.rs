@@ -18,9 +18,10 @@ impl Machine {
         if params["item"]["type"] == "userMessage" {
             return self.user_message(&params["item"]);
         }
-        if self.note_agents(params, false) {
+        if self.note_agents(params, false) || self.note_plan(&key, &params["item"], false) {
             return;
         }
+        self.note_patch(&key, &params["item"]);
         match items::shape(&params["item"], &self.root, false, now()) {
             Shape::Text { thought, text } => {
                 let mut row = TextRow {
@@ -48,9 +49,10 @@ impl Machine {
         let Some(key) = Self::row_key(params) else {
             return;
         };
-        if self.note_agents(params, true) {
+        if self.note_agents(params, true) || self.note_plan(&key, &params["item"], true) {
             return;
         }
+        self.patches.remove(&key);
         let before = self.rows.remove(&key);
         match items::shape(&params["item"], &self.root, true, now()) {
             Shape::Text { thought, text } => {
@@ -178,6 +180,7 @@ impl Machine {
         let Some(key) = Self::row_key(params) else {
             return;
         };
+        self.note_patch(&key, params);
         let changes = patch::changes(&params["changes"], &self.root);
         let Some(Row::Tool(call)) = self.rows.get_mut(&key) else {
             return;

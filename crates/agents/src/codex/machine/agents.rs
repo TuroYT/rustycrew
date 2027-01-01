@@ -210,6 +210,11 @@ impl Machine {
             return;
         };
         let item = &params["item"];
+        if done {
+            self.patches.remove(&row);
+        } else {
+            self.note_patch(&row, item);
+        }
         let shape = items::shape(item, &self.root, done, now());
         let Some(child) = self.children.get_mut(agent) else {
             return;
