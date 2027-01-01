@@ -118,8 +118,10 @@ func contentPolicy(_ html: String, hash: (Data) -> Data) -> String {
             " 'sha256-\(hash(Data(html[script].utf8)).base64EncodedString())'"
         }
     }
-    return "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'\(hashes.joined()); "
-        + "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; "
-        + "connect-src 'self'; manifest-src 'self'; worker-src 'self'; "
+    // By name too, should a web view not count a scheme of its own as `'self'`.
+    let own = "'self' \(PageAddress.origin)"
+    return "default-src 'none'; script-src \(own) 'wasm-unsafe-eval'\(hashes.joined()); "
+        + "style-src \(own) 'unsafe-inline'; img-src \(own) data: blob:; media-src \(own) blob:; font-src \(own); "
+        + "connect-src \(own); manifest-src \(own); worker-src \(own); "
         + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }

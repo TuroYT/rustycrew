@@ -65,10 +65,11 @@ final class AppTests: XCTestCase {
         let sent: [Message] = [.bytes(Data([0, 255, 10])), .text("é\u{2028}\""), .bytes(Data(count: 3_000_000)), .text("")]
         let back = expectation(description: "all came back")
         host.heard = []
-        host.arrived = { _ in if host.heard.count == sent.count { back.fulfill() } }
+        // The client may still say something of its own.
+        host.arrived = { _ in if host.heard.filter(sent.contains).count == sent.count { back.fulfill() } }
         for message in sent { page.post(message) }
         await fulfillment(of: [back], timeout: 30)
-        XCTAssertEqual(host.heard, sent)
+        XCTAssertEqual(host.heard.filter(sent.contains), sent)
     }
 
     func testALinkOpensOutsideAndThePageStays() async throws {

@@ -6,6 +6,7 @@ final class ConnectController: ColumnController {
     /// A link, a code or a typed address leads here, and not the account of this device.
     private let isNamed: Bool
     private var done: ((Bool) -> Void)?
+    private var isSignedIn = false
 
     /// The server that somebody else may have chosen. It cannot be changed here.
     private var named: String?
@@ -43,18 +44,16 @@ final class ConnectController: ColumnController {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        // Also when it is swept away.
-        if isBeingDismissed { finish(false) }
-    }
-
-    private func finish(_ isSignedIn: Bool) {
-        let done = done
+        // The only place that tells it, also when the screen is swept away.
+        guard isBeingDismissed, let done else { return }
         self.done = nil
-        done?(isSignedIn)
+        // Once it is gone: what comes next may show a screen too.
+        DispatchQueue.main.async { [isSignedIn] in done(isSignedIn) }
     }
 
     private func leave(_ isSignedIn: Bool) {
-        dismiss(animated: true) { [weak self] in self?.finish(isSignedIn) }
+        self.isSignedIn = isSignedIn
+        dismiss(animated: true)
     }
 
     /// `account` is also there after its session has ended, to sign in again.
