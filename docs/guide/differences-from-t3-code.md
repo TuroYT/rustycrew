@@ -38,6 +38,9 @@ is about the versions we compared, in December 2026.
   floating window.
 - Workflows of its own, and visual replies made by tools. The workflows and subagents that Claude Code
   starts are shown.
+- In PDF files: searching and selecting their text.
+- Pictures of websites in replies: they stay links.
+- Terminal links to files outside the folder of the thread.
 - Issue trackers such as Jira and Linear, and secret managers. An agent can still
   [ask you for a secret](threads.md#secrets) outside the conversation.
 - Pull requests on other hosts than GitHub. On GitHub you can [merge, review and check out](changes-and-git.md#merge-and-review-a-pull-request)

@@ -7,6 +7,7 @@ pub mod ast;
 mod chip;
 pub mod files;
 pub mod links;
+mod picture;
 mod split;
 mod table;
 
@@ -18,6 +19,7 @@ use chip::file_chip;
 use files::Found;
 use leptos::prelude::*;
 use links::{FileRef, Piece, file_ref, pieces, safe_url};
+use picture::{ReplyPicture, local_picture};
 use rustycrew_i18n::{common, t};
 use rustycrew_proto::ThreadId;
 use split::Splitter;
@@ -339,6 +341,13 @@ fn inline_view(inline: Inline, place: Place) -> AnyView {
         Inline::Strike(children) => view! { <s>{inlines(children, place)}</s> }.into_any(),
         Inline::Link { url, children } => link_view(&url, children, place),
         Inline::Image { url, children } => {
+            if let Some((thread, root)) = place.thread.get_value()
+                && let Some(file) = local_picture(&url, &root)
+            {
+                let found = files::find(use_app(), &thread, &file.path);
+                let alt = plain(&children);
+                return view! { <ReplyPicture thread root found written=file alt/> }.into_any();
+            }
             let children = if children.is_empty() {
                 vec![Inline::Text("image".into())]
             } else {

@@ -13,6 +13,7 @@ pub mod engine;
 pub mod http;
 pub mod hub;
 pub mod mcp;
+mod pdf;
 pub mod resets;
 pub mod scheduler;
 mod secrets;
@@ -23,6 +24,7 @@ pub mod updates;
 mod util;
 
 pub use config::Config;
+pub use pdf::worker as pdf_worker;
 pub use rustycrew_assets as assets;
 
 use rustycrew_store::Store;

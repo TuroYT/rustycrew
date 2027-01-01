@@ -5,6 +5,7 @@ mod calls;
 mod icon;
 mod locality;
 mod media;
+mod pdf;
 pub(crate) mod peer;
 mod socket;
 
@@ -310,6 +311,7 @@ fn device_routes() -> Router<Web> {
         .route("/api/attachments/{id}", get(attachments::download))
         .route("/api/projects/{id}/icon", get(icon::project_icon))
         .route("/api/threads/{id}/media", get(media::media))
+        .route("/api/threads/{id}/pdf", get(pdf::pdf))
 }
 
 fn router(web: Web) -> Router {

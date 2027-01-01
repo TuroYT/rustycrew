@@ -104,21 +104,21 @@ impl<T> From<Result<T, RpcError>> for Load<T> {
 
 /// Tells the answer to the last question from late answers to earlier ones.
 #[derive(Clone, Copy)]
-struct Latest(StoredValue<u64>);
+pub(crate) struct Latest(StoredValue<u64>);
 
 impl Latest {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(StoredValue::new(0))
     }
 
     /// The ticket of a new question.
-    fn next(self) -> u64 {
+    pub(crate) fn next(self) -> u64 {
         self.0.update_value(|last| *last += 1);
         self.0.get_value()
     }
 
     /// False too once the component is gone.
-    fn is(self, ticket: u64) -> bool {
+    pub(crate) fn is(self, ticket: u64) -> bool {
         self.0.try_get_value() == Some(ticket)
     }
 }

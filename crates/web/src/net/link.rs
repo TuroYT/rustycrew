@@ -78,6 +78,14 @@ pub enum Content {
         /// Makes the address of a changed file a new one.
         modified: u64,
     },
+    /// A page of a PDF of a thread's workspace as a picture, or the file itself.
+    Pdf {
+        thread: ThreadId,
+        path: String,
+        modified: u64,
+        /// The number of the page, from 1, and its width in pixels.
+        page: Option<(u32, u32)>,
+    },
 }
 
 impl Content {
@@ -96,6 +104,22 @@ impl Content {
                 id(thread.as_str()),
                 id(path)
             ),
+            Self::Pdf {
+                thread,
+                path,
+                modified,
+                page,
+            } => {
+                let mut address = format!(
+                    "/api/threads/{}/pdf?path={}&v={modified}",
+                    id(thread.as_str()),
+                    id(path)
+                );
+                if let Some((page, width)) = page {
+                    address.push_str(&format!("&page={page}&width={width}"));
+                }
+                address
+            }
         }
     }
 }
@@ -142,6 +166,18 @@ mod tests {
         assert_eq!(
             media.path(),
             "/api/threads/t/media?path=a%20b%2F%26v%3D%C3%A9.mp4&v=7"
+        );
+        let pdf = |page| Content::Pdf {
+            thread: "t".into(),
+            path: "é&page=9.pdf".into(),
+            modified: 7,
+            page,
+        };
+        let file = "/api/threads/t/pdf?path=%C3%A9%26page%3D9.pdf&v=7";
+        assert_eq!(pdf(None).path(), file);
+        assert_eq!(
+            pdf(Some((2, 800))).path(),
+            format!("{file}&page=2&width=800")
         );
     }
 }

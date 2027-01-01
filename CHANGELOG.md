@@ -35,6 +35,9 @@ All notable changes to this project are written here. The format follows
   with "Keep the computer awake" in Settings > General.
 - You are told when a newer RustyCrew is out. The server asks GitHub when it starts, then
   once a day, and sends nothing about you. Turn it off with "Look for new versions" in Settings > About.
+- PDF files of the folder open page by page, with zoom.
+- Pictures of the folder that a reply inserts show in the reply. Those of websites stay links.
+- A file written in a terminal, such as `src/main.rs:12`, opens with Ctrl+click or from the menu.
 
 ### Fixed
 
