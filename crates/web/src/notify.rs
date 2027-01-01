@@ -80,7 +80,10 @@ fn tell(app: App, thread: &Thread, news: News) {
         if system && !(only_waiting && news == News::Finished) {
             show(app, thread, news.text());
         }
-    } else if in_app && app.router.thread_untracked().as_ref() != Some(&thread.id) {
+    } else if in_app
+        && app.router.thread_untracked().as_ref() != Some(&thread.id)
+        && !crate::panel::side::is_on_screen(app, thread)
+    {
         let id = thread.id.clone();
         let open = move || app.router.go(Route::Thread(id.clone()));
         app.ui

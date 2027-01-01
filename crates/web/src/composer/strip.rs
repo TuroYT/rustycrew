@@ -73,6 +73,8 @@ pub fn previous_worktree<'a>(
 ) -> Option<Shared> {
     threads
         .filter(|thread| thread.project_id == *project && thread.archived_at.is_none())
+        // It works where its thread does, and the worktree is not its own.
+        .filter(|thread| !thread.is_side())
         .filter_map(|thread| Some((thread.last_activity_at, Shared::of(thread)?)))
         .max_by_key(|(at, _)| *at)
         .map(|(_, shared)| shared)

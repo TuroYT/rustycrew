@@ -73,9 +73,8 @@ fn Attention() -> impl IntoView {
     let own = chat.id();
     let waiting = Memo::new(move |_| {
         let read = |thread: &Thread| {
-            let origin = thread.origin.as_ref()?;
-            let is_ours =
-                origin.kind == OriginKind::Delegate && origin.thread_id.as_ref() == Some(&own);
+            // One it handed work to, or a side conversation: that one opens beside it.
+            let is_ours = thread.parent() == Some(&own);
             (is_ours && thread.status.needs_user())
                 .then(|| (thread.id.clone(), thread.title.clone(), thread.status))
         };

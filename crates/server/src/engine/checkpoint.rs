@@ -47,6 +47,13 @@ pub(super) async fn baseline(
     }
     let place = trust::check_place(app, thread).await;
     place.map_err(|error| error.message)?;
+    if thread.is_side() {
+        // The main thread may change files meanwhile: a diff would give them to this one.
+        return Ok(Ready {
+            folder,
+            baseline: false,
+        });
+    }
     let (before, _) = Engine::checkpoint_names(turn);
     let saved = async {
         match Repo::discover(Path::new(path)).await? {

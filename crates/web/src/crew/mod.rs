@@ -26,10 +26,18 @@ pub use roster::Roster;
 
 use crate::app::App;
 use crate::panel::Surface;
+use rustycrew_i18n::t;
 use rustycrew_proto::{CrewId, ThreadId};
 
 /// Shows a member, or a workflow, in the panel.
 fn open(app: App, thread: &ThreadId, id: CrewId) {
+    if app.commands.is_beside() {
+        // The panel holds the crew of the thread, and this is another one.
+        return app.ui.toasts.info(t!(
+            "The crew panel is about the thread. What a side conversation started shows here only.",
+            "Le panneau Crew concerne le fil. Ce qu’une conversation à côté a lancé ne se voit qu’ici."
+        ));
+    }
     app.review.go_to_crew(thread, Place::At(id));
     crate::panel::open(app, Surface::Crew);
 }

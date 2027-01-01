@@ -1420,6 +1420,9 @@ button.read-path:hover {
   color: var(--search-match-active-foreground);
 }
 .selection-reply {
+  display: flex;
+  gap: 0.25rem;
+  width: max-content;
   position: fixed;
   z-index: 40;
   padding-bottom: 0.375rem;

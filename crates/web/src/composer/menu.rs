@@ -2,7 +2,7 @@
 
 use super::field::Field;
 use super::input::AppCommand;
-use super::mentions::{self, Entry, FOUND_SHOWN, Lookup, Pick, Suggest};
+use super::mentions::{self, Entry, FOUND_SHOWN, Lookup, Pick, Place, Suggest};
 use super::text::{self, Token, Trigger};
 use crate::app::use_app;
 use leptos::prelude::*;
@@ -83,12 +83,16 @@ impl Menu {
             let dismissed = dismissed.get();
             raw.get().filter(|token| dismissed != Some(token.start))
         });
-        let in_thread = thread_id.is_some();
+        let place = match thread_id {
+            None => Place::Start,
+            Some(_) if use_app().commands.is_beside() => Place::Side,
+            Some(_) => Place::Thread,
+        };
         search(field, active, project, thread_id, agent, sources);
         let entries = Memo::new(move |_| {
             active
                 .get()
-                .map(|token| list(&token, agent, in_thread, sources))
+                .map(|token| list(&token, agent, place, sources))
                 .unwrap_or_default()
         });
         let open = Memo::new(move |_| match active.get() {
@@ -189,14 +193,14 @@ fn enabled(entries: &[Entry]) -> Vec<bool> {
 fn list(
     token: &Token,
     agent: Memo<Option<AgentInfo>>,
-    in_thread: bool,
+    place: Place,
     sources: Sources,
 ) -> Vec<Entry> {
     let query = &token.query;
     match token.trigger {
         Trigger::Slash => agent.with(|agent| {
             sources.skills.found.with(|skills| {
-                mentions::slash_entries(query, agent.as_ref(), skills, in_thread, token.first)
+                mentions::slash_entries(query, agent.as_ref(), skills, place, token.first)
             })
         }),
         Trigger::Dollar => agent.with(|agent| {

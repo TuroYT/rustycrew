@@ -502,7 +502,8 @@ pub fn Changes(
     turn: Option<TurnId>,
 ) -> impl IntoView {
     let chat = Chat::expect();
-    let turn = StoredValue::new(turn);
+    // The diff tab shows the turns of the thread, not those of a side conversation.
+    let turn = StoredValue::new(turn.filter(|_| !chat.app.commands.is_beside()));
     changes
         .into_iter()
         .map(|change| {

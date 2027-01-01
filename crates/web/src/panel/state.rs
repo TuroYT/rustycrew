@@ -34,6 +34,8 @@ pub enum Surface {
     Browser(BrowserTabId),
     /// The subagents and workflows of the thread.
     Crew,
+    /// A conversation beside the thread.
+    Side(ThreadId),
 }
 
 impl Surface {
@@ -52,10 +54,11 @@ impl Surface {
             Self::PullRequest(number) => format!("pull-request:{number}"),
             Self::Browser(id) => format!("browser:{id}"),
             Self::Crew => "crew".into(),
+            Self::Side(id) => format!("side:{id}"),
         }
     }
 
-    /// The title of the tab. Those of terminals and pages are live: see `tabs::title`.
+    /// The title of the tab. Those of terminals, pages and side conversations are live: see `tabs::title`.
     pub fn title(&self) -> String {
         match self {
             Self::Diff { .. } => "Diff".into(), // not translated
@@ -65,6 +68,7 @@ impl Surface {
             Self::PullRequest(number) => format!("#{number}"),
             Self::Browser(_) => common::BROWSER.get().into(),
             Self::Crew => "Crew".into(), // not translated
+            Self::Side(_) => super::side::name(None),
         }
     }
 
@@ -77,6 +81,7 @@ impl Surface {
             Self::PullRequest(_) => Icon::GitPullRequestArrow,
             Self::Browser(_) => Icon::Globe,
             Self::Crew => Icon::Bot,
+            Self::Side(_) => Icon::MessageCircle,
         }
     }
 }
@@ -220,6 +225,29 @@ impl ThreadPanel {
             self.open = false;
             self.maximized = false;
         }
+    }
+
+    /// The side conversations it has a tab for, or could open again.
+    pub fn sides(&self) -> Vec<ThreadId> {
+        let open = self.tabs.iter().map(|tab| &tab.surface);
+        let known = open
+            .chain(&self.closed)
+            .filter_map(|surface| match surface {
+                Surface::Side(id) => Some(id.clone()),
+                _ => None,
+            });
+        known.collect()
+    }
+
+    /// Leaves nothing of side conversations that were deleted.
+    pub fn forget_sides(&mut self, gone: &[ThreadId]) {
+        let is_gone = |surface: &Surface| matches!(surface, Surface::Side(id) if gone.contains(id));
+        let tabs = self.tabs.iter().filter(|tab| is_gone(&tab.surface));
+        let tabs: Vec<String> = tabs.map(Tab::id).collect();
+        if !tabs.is_empty() {
+            self.close(&tabs);
+        }
+        self.closed.retain(|surface| !is_gone(surface));
     }
 
     /// Opens again the tab closed last. False when there is none.
@@ -523,6 +551,33 @@ mod tests {
         };
         empty.match_pages(&[], None);
         assert!(empty.open);
+    }
+
+    #[test]
+    fn a_deleted_side_conversation_leaves_no_tab_to_reopen() {
+        let side = |id: &str| Surface::Side(id.into());
+        let mut panel = panel("a");
+        panel.show(side("s"), false);
+        panel.show(side("s"), false);
+        panel.show(side("t"), false);
+        assert_eq!(panel.tabs.len(), 3);
+        // Closing the tab of one that goes on lets it come back.
+        panel.close(&[side("t").id()]);
+        assert_eq!(panel.sides(), ["s".into(), "t".into()]);
+        panel.forget_sides(&["s".into(), "t".into()]);
+        assert!(panel.sides().is_empty() && !panel.reopen());
+        assert_eq!(look(&panel), "a:a");
+        // The last tab takes the panel with it, and an unknown one changes nothing.
+        let mut alone = ThreadPanel::default();
+        alone.show(side("s"), false);
+        alone.forget_sides(&["other".into()]);
+        assert!(alone.open);
+        alone.forget_sides(&["s".into()]);
+        assert!(!alone.open);
+        // An empty panel that is open stays so.
+        alone.open = true;
+        alone.forget_sides(&["s".into()]);
+        assert!(alone.open);
     }
 
     #[test]

@@ -444,12 +444,16 @@ impl Engine {
 
     /// Another thread working in this folder, the busy ones first.
     pub(super) async fn neighbour(&self, app: &Shared, thread: &Thread) -> Reply<Option<Thread>> {
+        Ok(self.neighbours(app, thread).await?.into_iter().next())
+    }
+
+    async fn neighbours(&self, app: &Shared, thread: &Thread) -> Reply<Vec<Thread>> {
         let mut threads = app.store.threads(false).await.map_err(internal)?;
         threads.extend(app.store.threads(true).await.map_err(internal)?);
         threads
             .retain(|other| other.id != thread.id && other.workspace.path == thread.workspace.path);
         threads.sort_by_key(|other| !other.status.is_busy());
-        Ok(threads.into_iter().next())
+        Ok(threads)
     }
 
     /// The same before the folder is removed: a thread that cannot be read may work there too.
@@ -464,7 +468,10 @@ impl Engine {
                 "A thread could not be read, and it may work in the same worktree. Delete only the thread, or remove the worktree yourself.",
             );
         }
-        self.neighbour(app, thread).await
+        let mut threads = self.neighbours(app, thread).await?;
+        // They are deleted with their thread.
+        threads.retain(|other| other.beside() != Some(&thread.id));
+        Ok(threads.into_iter().next())
     }
 
     /// Remembers what a setup command may leave running in its folder.
@@ -502,12 +509,14 @@ pub(super) fn shared_worktree<T>(other: &Thread) -> Reply<T> {
 impl Cleanup {
     pub async fn run(self, app: &Shared) -> Reply<()> {
         // Asked again: ending the agent and the terminals takes a while.
-        let other = match self.worktree {
-            Some(_) => app.engine.worktree_neighbour(app, &self.thread).await?,
-            None => app.engine.neighbour(app, &self.thread).await?,
-        };
-        match other {
-            Some(other) if self.worktree.is_some() => return shared_worktree(&other),
+        if self.worktree.is_some()
+            && let Some(other) = app.engine.worktree_neighbour(app, &self.thread).await?
+        {
+            return shared_worktree(&other);
+        }
+        // Before the worktree: their agents may work in it.
+        app.engine.delete_sides(app, &self.thread.id).await?;
+        match app.engine.neighbour(app, &self.thread).await? {
             Some(_) => {}
             None => app.engine.end_leftovers(&self.thread.workspace.path),
         }

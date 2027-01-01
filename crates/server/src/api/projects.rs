@@ -449,11 +449,13 @@ pub async fn remove(app: &Shared, call: ProjectRemove) -> Reply<()> {
             "A thread could not be read, and it may belong to this project. The log of the server names it.",
         )
     })?;
-    let ids: Vec<ThreadId> = threads
+    let mut threads: Vec<Thread> = threads
         .into_iter()
         .filter(|thread| thread.project_id == project.id)
-        .map(|thread| thread.id)
         .collect();
+    // Side conversations first: they go with their thread, and would be missing after it.
+    threads.sort_by_key(|thread| !thread.is_side());
+    let ids: Vec<ThreadId> = threads.into_iter().map(|thread| thread.id).collect();
     // Through the engine, so that agents stop and tokens and terminals go with their thread.
     for id in &ids {
         app.engine.delete(app, id, false).await?;

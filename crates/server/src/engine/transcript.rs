@@ -13,21 +13,45 @@ const MESSAGE: usize = 8 * 1024;
 const INTRO: &str = "The conversation so far, held with another agent session in this same folder. \
 Files are in the state it left them. Use it as context and do not answer it again.";
 
+const MAIN: &str = "The main thread so far. Its last answer may be unfinished. Use it as \
+context and do not answer it again.";
+
 /// What was said before `turn`. `None` when nothing was.
 pub(super) async fn before(
     app: &Shared,
     thread: &ThreadId,
     turn: &TurnId,
 ) -> Reply<Option<String>> {
+    Ok(own(app, thread, turn).await?.0)
+}
+
+/// The same, and whether the user asked for a new session meanwhile.
+pub(super) async fn own(
+    app: &Shared,
+    thread: &ThreadId,
+    turn: &TurnId,
+) -> Reply<(Option<String>, bool)> {
     let mut messages = app.store.messages(thread).await.map_err(internal)?;
     messages.retain(|item| item.turn_id.as_ref() != Some(turn) && item.parent_id.is_none());
-    Ok(render(session(&messages), BUDGET))
+    let fresh = messages.iter().any(starts_session);
+    Ok((render(session(&messages), BUDGET), fresh))
+}
+
+/// What was said in the thread that a side conversation is about.
+pub(super) async fn of_main(app: &Shared, thread: &ThreadId) -> Reply<Option<String>> {
+    let mut messages = app.store.messages(thread).await.map_err(internal)?;
+    messages.retain(|item| item.parent_id.is_none());
+    let said = excerpt(session(&messages), BUDGET);
+    Ok(said.map(|said| format!("<main_thread>\n{MAIN}\n\n{said}\n</main_thread>")))
+}
+
+fn starts_session(item: &Item) -> bool {
+    matches!(item.body, ItemBody::User { fresh: true, .. })
 }
 
 /// The messages since the user last asked for a new session.
 fn session(messages: &[Item]) -> &[Item] {
-    let starts = |item: &Item| matches!(item.body, ItemBody::User { fresh: true, .. });
-    let first = messages.iter().rposition(starts).unwrap_or(0);
+    let first = messages.iter().rposition(starts_session).unwrap_or(0);
     &messages[first..]
 }
 

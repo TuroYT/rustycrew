@@ -167,7 +167,7 @@ fn threads(app: App) -> Vec<(Thread, String)> {
         threads
             .values()
             .map(|thread| thread.get())
-            .filter(|t| t.archived_at.is_none())
+            .filter(|t| t.archived_at.is_none() && !t.is_side())
             .filter(|t| filter.is_empty() || filter.contains(&t.project_id))
             .map(|t| {
                 let name = names.get(&t.project_id).cloned().unwrap_or_default();

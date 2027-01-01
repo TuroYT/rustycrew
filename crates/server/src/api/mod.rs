@@ -125,6 +125,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         ),
         Call::ThreadDelete(call) => done(threads::delete(app, call).await),
         Call::ThreadFork(call) => done(app.engine.fork(app, &call.id, &call.turn_id).await),
+        Call::ThreadSide(call) => done(app.engine.side(app, &call.id, call.message).await),
         Call::ThreadsArchived(_) => done(threads::archived(app).await),
         Call::ThreadsSearch(call) => done(threads::search(app, call).await),
         Call::ThreadSubscribe(call) => done(app.engine.view(app, &call.id, Some(client)).await),

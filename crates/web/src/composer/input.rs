@@ -3,6 +3,7 @@
 use crate::prefs::SendKey;
 use rustycrew_i18n::{Text, text};
 use rustycrew_proto::rpc::Delivery;
+use rustycrew_proto::{Attachment, MessageInput, ReviewComment};
 
 /// The part of a key press the field looks at.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -108,6 +109,31 @@ pub fn delivery(
     }
 }
 
+/// What is asked beside a thread. Empty opens a conversation where nothing is asked yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ask {
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+    pub comments: Vec<ReviewComment>,
+}
+
+impl Ask {
+    pub fn message(&self) -> Option<MessageInput> {
+        let message = MessageInput {
+            text: self.text.clone(),
+            attachments: self.attachments.iter().map(|a| a.id.clone()).collect(),
+            comments: self.comments.clone(),
+            fresh: false,
+        };
+        (!message.is_empty()).then_some(message)
+    }
+
+    /// The command that asks this again.
+    pub fn typed(&self) -> String {
+        format!("/side {}", self.text).trim_end().to_owned()
+    }
+}
+
 /// A command of the app itself, typed at the start of a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppCommand {
@@ -115,6 +141,8 @@ pub enum AppCommand {
     New,
     /// A new thread holding the conversation so far.
     Fork,
+    /// A question about the thread, asked beside it. `/side question` asks it at once.
+    Side(Ask),
     /// A new session of the agent, in the same thread.
     Clear,
     /// Plan first, or not.
@@ -127,7 +155,7 @@ pub enum AppCommand {
 
 impl AppCommand {
     /// The commands in the order the `/` menu lists them: name, what it does.
-    pub const ALL: [(&'static str, Text); 6] = [
+    pub const ALL: [(&'static str, Text); 7] = [
         (
             "new",
             text!(
@@ -140,6 +168,13 @@ impl AppCommand {
             text!(
                 "Fork from the last response",
                 "Bifurquer depuis la dernière réponse"
+            ),
+        ),
+        (
+            "side",
+            text!(
+                "Ask about this thread without interrupting it",
+                "Poser une question sur ce fil sans l’interrompre"
             ),
         ),
         (
@@ -179,6 +214,11 @@ impl AppCommand {
         match (name, argument) {
             ("new", "") => Some(Self::New),
             ("fork", "") => Some(Self::Fork),
+            // `/btw` is its name in some agents.
+            ("side" | "btw", question) => Some(Self::Side(Ask {
+                text: question.to_owned(),
+                ..Ask::default()
+            })),
             ("clear", "") => Some(Self::Clear),
             ("plan", "") => Some(Self::Plan),
             ("usage-limits", "") => Some(Self::UsageLimits),
@@ -312,6 +352,20 @@ mod tests {
             AppCommand::parse("/model  claude opus "),
             Some(AppCommand::Model(Some("claude opus".into())))
         );
+        let asks = |text: &str| {
+            AppCommand::Side(Ask {
+                text: text.into(),
+                ..Ask::default()
+            })
+        };
+        assert_eq!(AppCommand::parse("/side"), Some(asks("")));
+        assert_eq!(AppCommand::parse(" /btw\n"), Some(asks("")));
+        assert_eq!(
+            AppCommand::parse("/side  Pourquoi ?\nEt après ? "),
+            Some(asks("Pourquoi ?\nEt après ?"))
+        );
+        assert_eq!(AppCommand::parse("/btw why"), Some(asks("why")));
+        assert_eq!(AppCommand::parse("/sides why"), None);
         // Arguments the command does not take, other commands and plain text go to the agent.
         for text in [
             "/new later",
@@ -324,6 +378,31 @@ mod tests {
         ] {
             assert_eq!(AppCommand::parse(text), None, "{text:?}");
         }
+    }
+
+    #[test]
+    fn a_question_beside_goes_with_its_files_and_comes_back_as_typed() {
+        let empty = Ask::default();
+        assert_eq!((empty.message(), empty.typed()), (None, "/side".into()));
+        let ask = Ask {
+            text: "why?".into(),
+            ..Ask::default()
+        };
+        assert_eq!(ask.message().unwrap().text, "why?");
+        assert_eq!(ask.typed(), "/side why?");
+        assert_eq!(AppCommand::parse(&ask.typed()), Some(AppCommand::Side(ask)));
+        // A note alone is something to ask about.
+        let note = Ask {
+            comments: vec![ReviewComment {
+                path: "a.rs".into(),
+                start_line: 1,
+                end_line: 1,
+                excerpt: String::new(),
+                text: "Why?".into(),
+            }],
+            ..Ask::default()
+        };
+        assert_eq!(note.message().unwrap().comments, note.comments);
     }
 
     #[test]

@@ -650,7 +650,9 @@ impl Sources {
     fn now(app: App, dark: bool) -> Self {
         let mut threads: Vec<Thread> = app.shell.threads.with(|threads| {
             let all = threads.values().map(|thread| thread.get());
-            all.filter(|thread| thread.archived_at.is_none()).collect()
+            // A side conversation is found in its thread.
+            all.filter(|thread| thread.archived_at.is_none() && !thread.is_side())
+                .collect()
         });
         threads.sort_by_key(|thread| Reverse(thread.last_activity_at));
         let ids: Vec<ThreadId> = threads.iter().map(|thread| thread.id.clone()).collect();

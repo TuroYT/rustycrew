@@ -13,6 +13,7 @@ pub mod git;
 pub mod lazy;
 mod nested;
 mod notes;
+pub mod side;
 mod state;
 pub mod tabs;
 pub mod terminal;

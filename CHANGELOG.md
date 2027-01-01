@@ -22,6 +22,10 @@ All notable changes to this project are written here. The format follows
   ask. Files outside of it, `.git`, `.codex` and `.agents` ask as well.
 - Codex: `/compact` summarizes the conversation, and `/goal` gives Codex a goal that it works on turn
   after turn. **Stop** pauses the goal.
+- Side conversations. `/side` and a question, or `/btw`, asks about a thread in a tab beside it. The
+  agent knows what was said in the thread; the thread goes on with its work and nothing is added to it.
+  Selected words of an answer can be asked about the same way, and **Add to thread** puts an answer
+  from the side in your next message.
 
 ### Fixed
 

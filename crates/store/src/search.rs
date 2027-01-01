@@ -13,6 +13,7 @@ const SNIPPET_WORDS: u32 = 16;
 pub(crate) const TITLE_HITS: &str = "\
     SELECT t.id, t.title, t.project_id FROM threads_fts f JOIN threads t ON t.seq = f.rowid \
     WHERE threads_fts MATCH ?1 AND t.archived = 0 \
+    AND json_extract(t.data, '$.origin.kind') IS NOT 'side' \
     ORDER BY f.rank, t.last_activity_at DESC, t.id LIMIT ?2";
 
 /// The best message of each thread. `rank` is only available on the FTS row, so the
@@ -22,6 +23,7 @@ pub(crate) const MESSAGE_HITS: &str = "\
            MIN(f.rank) \
     FROM items_fts f JOIN items i ON i.seq = f.rowid JOIN threads t ON t.id = i.thread_id \
     WHERE items_fts MATCH ?1 AND t.archived = 0 \
+    AND json_extract(t.data, '$.origin.kind') IS NOT 'side' \
     GROUP BY t.id ORDER BY MIN(f.rank), t.last_activity_at DESC, t.id LIMIT ?2";
 
 const SNIPPET: &str = "\
@@ -61,8 +63,8 @@ pub(crate) fn match_expression(input: &str) -> Option<String> {
     (!terms.is_empty()).then(|| terms.join(" "))
 }
 
-/// One hit per thread, titles first, then messages, best first. Archived threads are
-/// left out at query time, so unarchiving brings them back without re-indexing.
+/// One hit per thread, titles first, then messages, best first. Side conversations are not
+/// found: they open from their thread. Archived threads are left out at query time, so unarchiving brings them back without re-indexing.
 pub(crate) fn run(conn: &Connection, expression: &str, limit: u32) -> Result<Vec<SearchHit>> {
     let wanted = usize::try_from(limit).unwrap_or(usize::MAX);
     let mut hits: Vec<SearchHit> = Vec::new();

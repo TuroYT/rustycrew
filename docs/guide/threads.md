@@ -106,6 +106,28 @@ so their messages always wait in the queue.
 A queued message can be moved, edited, removed or sent now. `Ctrl+Shift+Enter` sends the first
 one at once.
 
+## Ask on the side
+
+Type `/side` and a question, such as `/side why two queues?`. The answer comes in a tab beside the
+thread. The agent there knows what was said in the thread so far, and the thread does not stop, does
+not wait and does not see any of it. Files and notes attached to the message go with the question.
+
+There are two more ways in: **+**, then **Side conversation**, in the right panel, and **Ask on the
+side** over the words you select in an answer.
+
+- Write on in the tab: a side conversation has its own message field, approvals and model.
+- **Add to thread** puts the last question and answer in the message field of the thread. Nothing
+  goes to the agent there until you send it.
+- Closing the tab keeps the conversation. It is listed under **Side conversations** in the thread
+  details. It is not in the list of threads nor in the search.
+- It works in the same folder as the thread, with the same permissions, and in plan mode if the
+  thread is. An agent that may write files can change them from there too, and no snapshot is taken:
+  **Go back** does not undo those changes.
+- It is archived, moved and deleted with its thread. It cannot be forked, and has no side
+  conversation of its own.
+
+It does not open while the worktree of the thread is being made. Try again once it is ready.
+
 ## Subagents and workflows
 
 When Claude Code or Codex calls subagents, the conversation lists them: who works, on what,
@@ -221,6 +243,7 @@ RustyCrew's own commands:
 |---|---|
 | `/new` | Starts a new thread in this project |
 | `/fork` | Forks from the last response |
+| `/side` | Opens a [side conversation](#ask-on-the-side); `/side why this file?` asks at once. `/btw` does the same |
 | `/clear` | Starts a fresh session; earlier messages stay visible, but the agent no longer sees them |
 | `/plan` | Plan mode for this message |
 | `/model` | Switches the model, also by name: `/model opus` |

@@ -18,6 +18,7 @@ mod resume;
 mod review;
 mod session;
 mod setup;
+mod side;
 mod timeline;
 mod transcript;
 mod turn;
@@ -531,8 +532,17 @@ impl Engine {
     }
 
     pub async fn update(&self, app: &Shared, id: &ThreadId, patch: ThreadPatch) -> Reply<Thread> {
-        self.ask(app, id, |actor| Box::pin(actor.update(patch)))
-            .await
+        let archived = patch.archived;
+        if archived == Some(true) {
+            self.refuse_if_side_works(app, id).await?;
+        }
+        let thread = self
+            .ask(app, id, |actor| Box::pin(actor.update(patch)))
+            .await?;
+        if let Some(archived) = archived {
+            self.archive_sides(app, id, archived).await;
+        }
+        Ok(thread)
     }
 
     /// Deletes the conversation. The worktree goes only if asked, with its uncommitted
