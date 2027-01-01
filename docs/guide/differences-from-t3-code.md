@@ -31,7 +31,8 @@ is about the versions we compared, in December 2026.
 - Workflows of its own, and visual replies made by tools. The workflows and subagents that Claude Code
   starts are shown.
 - Issue trackers such as Jira and Linear, and secret managers.
-- Pull requests on other hosts than GitHub.
+- Pull requests on other hosts than GitHub. On GitHub you can [merge, review and check out](changes-and-git.md#merge-and-review-a-pull-request)
+  from RustyCrew; merging later by itself, closing, marking as ready and resolving remarks are done on the site.
 - Guest links to one thread.
 - Themes with your own colours or CSS.
 - Dedicated support for more agents than Claude Code and Codex. Others work if they speak the

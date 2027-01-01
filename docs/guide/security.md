@@ -110,7 +110,10 @@ Other programs do use the network:
 - **git** talks to your remotes when you fetch, push or clone, and when a thread starts in a new worktree
   from a branch of the remote, to have its newest commits.
 - **`gh`** talks to GitHub about pull requests. While pages are open, their state is read again
-  from time to time.
+  from time to time. With [waking](changes-and-git.md#wake-the-agent-for-its-pull-request) on, the checks
+  and remarks of those threads are also read with no page open, and the agent gets what others wrote
+  there. With **Full access** nobody is asked before it acts on that. RustyCrew merges, comments and reviews
+  only when you click.
 - **The built-in browser** loads the pages that you and the agents open in it, and nothing before that.
 - **Links and images** in a conversation: a link opens when you click it. Images from other
   sites are not loaded.

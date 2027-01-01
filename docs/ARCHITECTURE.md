@@ -244,6 +244,16 @@ Push, pull, clone and pull request creation report to every client with `GitProg
 step, the last line of git without credentials, then one end frame. `GitCancel` ends the program and
 what it started. There is one operation at a time for each thread and for each clone address.
 
+`PrMerge`, `PrCommentAdd`, `PrReviewAdd` and `PrCheckout` each stand for a click. A merge and a review
+name the commit that was on screen, and are refused once there is a newer one. `PrThread` makes a
+worktree on the branch of a pull request without the setup commands of the project.
+
+`api/wake.rs` asks `gh` about the open pull requests of watched threads and sends their agent one message
+for what is new. What was told is stored by address of the pull request, after the message was accepted
+under a key made from the news: neither a restart nor a second thread repeats it. At most 5 in a row
+go out without a message of the person. Texts from GitHub only stand inside a JSON block that is announced
+as untrusted.
+
 Reads that must stay cheap on big repositories (`GitTotals`, `GitBranches`, `GitFileLines`,
 `FilesGrep`) are bounded in time, size and count, and say when they cut.
 
