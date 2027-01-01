@@ -45,6 +45,8 @@ Not tried yet: the list of all machines in a real browser, with real machines.
   palette cover the other machines too.
 - A machine that is off keeps its last known threads in that list, with the time it was last seen. One that
   has not approved the browser, refuses browsers or does not answer says so.
+- GitHub Copilot is listed with the other agents, through `copilot --acp`. It needs Copilot CLI
+  installed and signed in. Tried with the fake agent only, not with the real program yet.
 
 ### Changed
 

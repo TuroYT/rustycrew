@@ -29,7 +29,7 @@ struct BuiltIn {
 }
 
 /// Listed in this order, before the user's own agents.
-const BUILT_IN: [BuiltIn; 4] = [
+const BUILT_IN: [BuiltIn; 5] = [
     BuiltIn {
         id: "claude",
         name: "Claude Code",
@@ -58,7 +58,17 @@ const BUILT_IN: [BuiltIn; 4] = [
         command: "gemini",
         args: &["--acp"],
     },
+    BuiltIn {
+        id: COPILOT,
+        name: "GitHub Copilot",
+        driver: Driver::Acp,
+        command: "copilot",
+        args: &["--acp"],
+    },
 ];
+
+/// Became built in after people had added it by hand under this id.
+const COPILOT: &str = "copilot";
 
 pub struct Catalog {
     agents: Mutex<Vec<Agent>>,
@@ -356,9 +366,16 @@ fn launch(id: &AgentId, settings: &Settings) -> Option<Launch> {
 }
 
 fn definitions(settings: &Settings) -> Vec<Definition> {
-    let built_in = BUILT_IN
-        .iter()
-        .map(|agent| agent.with(settings.agents.get(&AgentId::new(agent.id))));
+    let built_in = BUILT_IN.iter().map(|agent| {
+        let user = settings.agents.get(&AgentId::new(agent.id));
+        match user {
+            // The user's own entry from before: only such an entry names a protocol.
+            Some(own) if agent.id == COPILOT && own.driver.is_some() => {
+                Definition::custom(&AgentId::new(agent.id), own)
+            }
+            _ => agent.with(user),
+        }
+    });
     let custom = settings
         .agents
         .iter()
@@ -593,7 +610,13 @@ mod tests {
             .collect();
         assert_eq!(
             started,
-            ["claude ", "codex ", "opencode acp", "gemini --acp"]
+            [
+                "claude ",
+                "codex ",
+                "opencode acp",
+                "gemini --acp",
+                "copilot --acp",
+            ]
         );
         assert!(launch("unknown", &none).is_none());
     }
@@ -650,7 +673,7 @@ mod tests {
         ]);
         let mut agents = Vec::new();
         apply(&mut agents, definitions(&settings));
-        let statuses: Vec<_> = agents[4..].iter().map(|a| a.info().status).collect();
+        let statuses: Vec<_> = agents[5..].iter().map(|a| a.info().status).collect();
         assert_eq!(statuses[0], AgentStatus::Checking);
         assert!(
             matches!(&statuses[1], AgentStatus::Error { message } if message.contains("protocol"))
@@ -663,7 +686,7 @@ mod tests {
         for id in ["b-no-driver", "c-no-command", "d-off"] {
             assert!(launch(id, &settings).is_none(), "{id}");
         }
-        assert_eq!(agents[4].info().name, "a-good");
+        assert_eq!(agents[5].info().name, "a-good");
     }
 
     #[test]
@@ -780,6 +803,35 @@ mod tests {
             .learned
             .update(Some(vec![model("live"), model("probed")]), None);
         assert_eq!(agent.info().default_model.as_deref(), Some("probed"));
+    }
+
+    #[test]
+    fn a_copilot_that_was_added_by_hand_starts_as_the_user_wrote_it() {
+        let own = AgentSettings {
+            driver: Some(Driver::Acp),
+            command: "npx".into(),
+            args: vec!["@github/copilot".into(), "--acp".into()],
+            ..AgentSettings::default()
+        };
+        let all = definitions(&settings(vec![("copilot", own)]));
+        let found: Vec<_> = all
+            .iter()
+            .filter(|one| one.id.as_str() == "copilot")
+            .collect();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].command, "npx");
+        assert_eq!(found[0].args, ["@github/copilot", "--acp"]);
+
+        // A change to the built-in one keeps its argument.
+        let token = AgentSettings {
+            env: BTreeMap::from([("COPILOT_GITHUB_TOKEN".into(), "x".into())]),
+            ..AgentSettings::default()
+        };
+        let launch = launch("copilot", &settings(vec![("copilot", token)])).unwrap();
+        assert_eq!(
+            (launch.command.as_str(), launch.args),
+            ("copilot", vec!["--acp".to_owned()])
+        );
     }
 
     #[test]

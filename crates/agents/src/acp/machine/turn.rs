@@ -5,7 +5,7 @@ use crate::acp::{
     permission::{self, Offer},
     tools,
 };
-use crate::text::plain;
+use crate::{rpc::INTERNAL_ERROR, text::plain};
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 /// The agent's code for "this request was cancelled".
@@ -271,6 +271,10 @@ impl Machine {
             }
             Err(error) => {
                 let why = cut(&plain(&error.message), MESSAGE_CHARS).trim().to_owned();
+                if self.is_copilot() && is_lost_session(&error) {
+                    // It would fail every prompt from now on: the next one gets a new process.
+                    self.fail(format!("{name} lost its session: {why}").into());
+                }
                 (
                     TurnStatus::Failed,
                     Some(format!("{name} stopped with an error: {why}").into()),
@@ -342,6 +346,19 @@ impl Machine {
             model,
         });
     }
+}
+
+/// Errors after which Copilot keeps failing every prompt until its process is replaced.
+fn is_lost_session(error: &RpcError) -> bool {
+    const WORDS: [&str; 2] = [
+        "session event delivery failed: session not found",
+        "session lock unavailable during is_session_generation_current",
+    ];
+    let says = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        WORDS.iter().any(|words| text.contains(words))
+    };
+    error.code == INTERNAL_ERROR && (says(&error.message) || details(error).is_some_and(says))
 }
 
 /// A call the agent asked about without ever announcing it.

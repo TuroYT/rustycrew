@@ -1,6 +1,6 @@
 ---
 title: Agents
-description: Install and sign in to Claude Code, Codex, OpenCode, Gemini CLI or any ACP agent, choose a model, and fix what goes wrong.
+description: Install and sign in to Claude Code, Codex, OpenCode, Gemini CLI, GitHub Copilot or any ACP agent, choose a model, and fix what goes wrong.
 group: Work
 order: 11
 ---
@@ -21,6 +21,7 @@ takes up to 20 seconds and sends nothing to a model.
 | Codex | `codex app-server` | its own JSON-RPC protocol |
 | OpenCode | `opencode acp` | Agent Client Protocol |
 | Gemini CLI | `gemini --acp` | Agent Client Protocol |
+| GitHub Copilot | `copilot --acp` | Agent Client Protocol |
 | One you add | the command you give | Agent Client Protocol |
 
 ## Install, sign in and update
@@ -141,10 +142,30 @@ All permission modes and plan mode work with Codex, and so do its commands
 when you send the command. If your own Codex configuration sets other permissions than the ones you chose, the thread says "Codex runs with
 its own permissions".
 
+## GitHub Copilot
+
+You need a [Copilot plan](https://github.com/features/copilot), or a model provider of your own set
+in the variables of [Copilot CLI](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
+
+1. Install [Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli).
+2. Run `copilot login` in a terminal on the computer of the server.
+3. Press **Check again**.
+
+Instead of signing in, you can add `COPILOT_GITHUB_TOKEN` to the variables of the provider in
+**Settings > Providers**. It takes a fine-grained token of your own account with the permission
+**Copilot Requests**. Classic tokens (`ghp_…`) do not work.
+
+RustyCrew has no Copilot quota, sub-agent lines or sign-in button of its own: see your usage with
+`/usage` in Copilot CLI or on github.com. A branch of a Copilot thread starts a new conversation with a
+copy of this one. If Copilot loses its session, the turn fails and the next message starts it again.
+
+If you had added Copilot yourself under the id `copilot`, your entry stays as you wrote it. Remove it
+to use the built-in one.
+
 ## OpenCode, Gemini CLI and other ACP agents
 
 Any program that speaks version 1 of the [Agent Client Protocol](https://agentclientprotocol.com)
-over standard input and output can work here. OpenCode and Gemini CLI are listed already. For
+over standard input and output can work here. OpenCode, Gemini CLI and GitHub Copilot are listed already. For
 another one, open **Settings > Providers > Add provider**, choose **Other** and fill in:
 
 - **Id**: a short name in lowercase letters. It cannot be changed later.
@@ -190,6 +211,7 @@ your data folder, which is readable by your user only but is not encrypted.
 |---|---|
 | `claude is not installed or not on PATH. Install it, or give its full path in the agent's settings.` | The server looks for the program on the `PATH` it was started with. If the agent works in your terminal, write the full path (`which claude`) in the field **Command**. |
 | `Claude Code is not signed in. Run claude auth login in a terminal on the machine that runs RustyCrew, then try again.` | Do that as the same user that runs the server. |
+| `… To sign in, open a terminal on the machine that runs RustyCrew …` with GitHub Copilot | Run `copilot login` as the user that runs the server. |
 | `Codex is not signed in. Run codex login in a terminal on the machine that runs RustyCrew, then try again.` | The same, for Codex. |
 | `… did not answer within 20 seconds.` | Start the program in a terminal and see what it waits for. |
 | `… did not start within … seconds. Is it an Agent Client Protocol agent?` | The program started but does not speak the protocol. It often needs an argument such as `--acp`. |

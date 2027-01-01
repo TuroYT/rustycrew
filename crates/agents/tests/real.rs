@@ -87,6 +87,18 @@ async fn gemini_is_probed_and_signed_out_says_how_to_sign_in() {
     }
 }
 
+#[tokio::test]
+#[ignore = "needs GitHub Copilot CLI"]
+async fn copilot_is_probed_and_offers_a_plan_mode() {
+    let found = probe(&launch(Driver::Acp, "copilot", &["--acp"])).await;
+    println!("{:?} {:?} {:?}", found.status, found.version, found.models);
+    match found.status {
+        AgentStatus::SignedOut { hint } => assert!(hint.contains("sign in"), "{hint}"),
+        AgentStatus::Ready => assert!(found.version.is_some()),
+        status => panic!("{status:?}"),
+    }
+}
+
 /// One real turn with a model that costs nothing, then the conversation is reopened.
 #[tokio::test]
 #[ignore = "needs OpenCode and its free model"]

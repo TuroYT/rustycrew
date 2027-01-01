@@ -146,7 +146,7 @@ impl World {
         app.store.project_save(&project).await.unwrap();
         let world = Self { app, project, dir };
         let agents = ["fake", "other"].map(|id| (id.into(), world.agent(id)));
-        let off = ["claude", "codex", "opencode", "gemini"].map(|id| {
+        let off = ["claude", "codex", "opencode", "gemini", "copilot"].map(|id| {
             let settings = AgentSettings {
                 enabled: false,
                 ..AgentSettings::default()

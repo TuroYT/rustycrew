@@ -612,6 +612,50 @@ async fn a_plan_is_approved_by_a_person_in_every_mode() {
 }
 
 #[tokio::test]
+async fn copilot_plans_with_its_url_modes() {
+    let world = World::new();
+    let mut spec = spec(&world, "copilot");
+    spec.plan = true;
+    let mut client = Client::start(spec).await;
+    client.prompt("edit planned.txt").await;
+    let (id, body) = client.request().await;
+    assert!(matches!(body, RequestBody::Plan { .. }), "{body:?}");
+    client
+        .respond(
+            &id,
+            RequestAnswer::RejectPlan {
+                feedback: "no".into(),
+            },
+        )
+        .await;
+    assert_eq!(client.ended().await.status, TurnStatus::Completed);
+    assert_eq!(world.file("planned.txt"), None);
+    assert!(status(&mut client).await.contains("mode=plan"));
+    client
+        .send(configure(None, None, PermissionMode::Supervised, false))
+        .await;
+    assert!(status(&mut client).await.contains("mode=build"));
+}
+
+#[tokio::test]
+async fn a_copilot_that_lost_its_session_is_ended() {
+    let world = World::new();
+    let mut client = started(&world, "copilot,lost-session").await;
+    client.prompt("hello").await;
+    let ended = client.ended().await;
+    assert_eq!(ended.status, TurnStatus::Failed);
+    let error = client.exited().await.unwrap_or_default();
+    assert!(error.contains("lost its session"), "{error}");
+
+    // Another agent with the same words keeps its session.
+    let mut other = started(&world, "lost-session").await;
+    other.prompt("hello").await;
+    assert_eq!(other.ended().await.status, TurnStatus::Failed);
+    other.prompt("again").await;
+    assert_eq!(other.ended().await.status, TurnStatus::Failed);
+}
+
+#[tokio::test]
 async fn a_rejected_plan_changes_nothing() {
     let world = World::new();
     let mut spec = spec(&world, "");

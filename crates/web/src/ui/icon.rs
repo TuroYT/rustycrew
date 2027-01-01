@@ -340,6 +340,10 @@ mod tests {
         assert_eq!(Brand::of(Driver::Codex, ""), Some(Brand::OpenAi));
         assert_eq!(Brand::of(Driver::Acp, "Cursor CLI"), Some(Brand::Cursor));
         assert_eq!(Brand::of(Driver::Acp, "Gemini"), None);
+        assert_eq!(
+            Brand::of(Driver::Acp, "GitHub Copilot"),
+            Some(Brand::GitHub)
+        );
         assert_eq!(Brand::of(Driver::Acp, ""), None);
     }
 }
