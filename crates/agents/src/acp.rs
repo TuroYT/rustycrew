@@ -27,6 +27,7 @@ use settings::Wanted;
 use std::time::{Duration, Instant as StdInstant};
 use tokio::time::{Instant, sleep_until};
 use workspace::Root;
+pub(crate) use workspace::Root as Folder;
 
 /// Time to close the conversation before the process is told to stop.
 const EXIT_GRACE: Duration = Duration::from_secs(5);

@@ -600,6 +600,15 @@ async fn a_subagent_may_ask() {
 async fn requests_ids_are_echoed_and_unknown_ones_refused() {
     let world = World::new();
     let mut client = started(&world).await;
+    // Refusing is a decision too.
+    client.prompt("/probe").await;
+    let (id, _) = client.request().await;
+    client
+        .respond(&id, RequestAnswer::Deny { feedback: None })
+        .await;
+    assert_eq!(client.ended().await.status, TurnStatus::Completed);
+    assert!(client.answers(0).contains("permissions: {} \"turn\""));
+
     client.prompt("/probe").await;
     // The numbers and strings Codex uses as ids are also the driver's own.
     let (id, body) = client.request().await;
@@ -629,18 +638,15 @@ async fn requests_ids_are_echoed_and_unknown_ones_refused() {
     assert!(text.contains("unknown: -32601"), "{text}");
     assert!(text.contains("elicitation: \"decline\""), "{text}");
     assert!(
-        text.contains(r#"{"network":{"enabled":true}} "session""#),
+        text.contains(r#"{"network":{"enabled":true}} "turn""#),
+        "Codex is not told to remember it: {text}"
+    );
+    // It is remembered all the same.
+    let text = client.say("/probe").await;
+    assert!(
+        text.contains(r#"{"network":{"enabled":true}} "turn""#),
         "{text}"
     );
-
-    // Refusing is a decision too.
-    client.prompt("/probe").await;
-    let (id, _) = client.request().await;
-    client
-        .respond(&id, RequestAnswer::Deny { feedback: None })
-        .await;
-    assert_eq!(client.ended().await.status, TurnStatus::Completed);
-    assert!(client.answers(0).contains("permissions: {} \"turn\""));
 }
 
 #[tokio::test]
@@ -648,12 +654,6 @@ async fn an_mcp_tool_asks_like_any_other_approval() {
     let world = World::new();
     let mut client = started(&world).await;
     for (answer, expected) in [
-        (
-            RequestAnswer::Allow {
-                scope: AllowScope::Session,
-            },
-            r#"mcp: "accept" {"persist":"session"}"#,
-        ),
         (ALLOW, "mcp: \"accept\" null"),
         (
             RequestAnswer::Deny { feedback: None },
@@ -693,6 +693,24 @@ async fn an_mcp_tool_asks_like_any_other_approval() {
     client.request().await;
     client.send(AgentCommand::Interrupt).await;
     assert_eq!(client.ended().await.status, TurnStatus::Interrupted);
+
+    // Allowed for the conversation, which Codex is not told: a plan would not stop it.
+    client.prompt("/mcp").await;
+    let (id, _) = client.request().await;
+    let scope = AllowScope::Session;
+    client.respond(&id, RequestAnswer::Allow { scope }).await;
+    client.ended().await;
+    assert!(client.say("/mcp").await.contains("mcp: \"accept\" null"));
+    client.send(planning(PermissionMode::FullAccess)).await;
+    client.prompt("/mcp").await;
+    let (_, body) = client.request().await;
+    assert!(matches!(
+        body,
+        RequestBody::Approval {
+            can_allow_session: false,
+            ..
+        }
+    ));
 }
 
 #[tokio::test]
@@ -1068,8 +1086,265 @@ async fn background_compaction_subagents_and_markdown() {
     client.say("plan").await.contains("# Add notes");
 }
 
+fn planning(mode: PermissionMode) -> AgentCommand {
+    AgentCommand::Configure {
+        model: None,
+        effort: None,
+        tuning: Default::default(),
+        mode,
+        plan: true,
+    }
+}
+
 #[tokio::test]
-async fn a_plan_is_text_and_work_goes_on() {
+async fn accepted_edits_go_through_and_commands_ask() {
+    let world = World::new();
+    let mut spec = spec(&world);
+    spec.mode = PermissionMode::AcceptEdits;
+    let mut client = Client::start(spec).await;
+    assert_eq!(client.say("edit é.md").await, "Done.");
+    assert!(world.file("é.md").is_some());
+    client.prompt("run `touch b`").await;
+    let (id, body) = client.request().await;
+    assert!(matches!(
+        body,
+        RequestBody::Approval {
+            kind: ToolKind::Command,
+            ..
+        }
+    ));
+    client
+        .respond(&id, RequestAnswer::Deny { feedback: None })
+        .await;
+    client.ended().await;
+    assert!(world.file("b").is_none());
+
+    // The same mode asks about edits again while it plans.
+    let mode = PermissionMode::AcceptEdits;
+    client.send(planning(mode)).await;
+    let status = client.say("status").await;
+    assert!(
+        status.contains("approval=untrusted reviewer=user sandbox=readOnly"),
+        "{status}"
+    );
+}
+
+#[tokio::test]
+async fn a_plan_waits_for_the_user_and_is_then_carried_out() {
+    let world = World::new();
+    let mut spec = unrestricted(&world);
+    spec.plan = true;
+    let mut client = Client::start(spec).await;
+    let status = client.say("status").await;
+    assert!(
+        status.contains("approval=on-request reviewer=user sandbox=readOnly"),
+        "{status}"
+    );
+
+    client.prompt("plan").await;
+    let (id, body) = client.request().await;
+    let RequestBody::Plan { markdown } = body else {
+        panic!("{body:?}");
+    };
+    assert!(markdown.starts_with("# Add notes"));
+    let shown = client.rows.last().unwrap();
+    assert_eq!(shown.body, ItemBody::Plan { markdown });
+    assert!(world.file("notes.md").is_none());
+
+    let feedback = "another plan, shorter".to_owned();
+    client
+        .respond(&id, RequestAnswer::RejectPlan { feedback })
+        .await;
+    let (second, _) = client.request().await;
+    assert_ne!(id, second);
+    // Too late for the first one.
+    let mode = PermissionMode::Supervised;
+    client
+        .respond(&id, RequestAnswer::ApprovePlan { mode })
+        .await;
+    let mode = PermissionMode::AcceptEdits;
+    client
+        .respond(&second, RequestAnswer::ApprovePlan { mode })
+        .await;
+    let ended = client.ended().await;
+    assert_eq!(ended.status, TurnStatus::Completed);
+    assert!(ended.usage.is_some());
+    assert!(world.file("notes.md").is_some(), "without another question");
+    let turns = |event: &AgentEvent| matches!(event, AgentEvent::TurnEnded { .. });
+    assert_eq!(
+        count(&client, turns),
+        2,
+        "the status, and one turn for all of it"
+    );
+    let status = client.say("status").await;
+    assert!(
+        status.contains("approval=untrusted reviewer=user sandbox=workspaceWrite"),
+        "{status}"
+    );
+}
+
+#[tokio::test]
+async fn a_plan_can_be_left_or_answered_with_a_message() {
+    let world = World::new();
+    let mut spec = spec(&world);
+    spec.plan = true;
+    let mut client = Client::start(spec).await;
+    client.prompt("plan").await;
+    let (id, _) = client.request().await;
+    client.send(AgentCommand::Interrupt).await;
+    assert_eq!(client.ended().await.status, TurnStatus::Interrupted);
+    let cancelled = |id: &str| {
+        let id = id.to_owned();
+        move |event: &AgentEvent| matches!(event, AgentEvent::RequestCancelled { id: i } if *i == id)
+    };
+    assert_eq!(count(&client, cancelled(&id)), 1);
+
+    client.prompt("plan").await;
+    let (id, _) = client.request().await;
+    client.prompt("history").await;
+    assert_eq!(client.ended().await.status, TurnStatus::Completed);
+    assert_eq!(count(&client, cancelled(&id)), 1);
+    assert_eq!(
+        count(&client, |e| *e == AgentEvent::PromptsRead { count: 1 }),
+        1
+    );
+
+    client.prompt("plan").await;
+    let (id, _) = client.request().await;
+    client
+        .respond(&id, RequestAnswer::Deny { feedback: None })
+        .await;
+    assert_eq!(client.ended().await.status, TurnStatus::Completed);
+    assert!(world.file("notes.md").is_none());
+}
+
+#[tokio::test]
+async fn compacting_on_request() {
+    let world = World::new();
+    let mut client = started(&world).await;
+    client.say("hello").await;
+    client.prompt("/compact").await;
+    assert_eq!(client.ended().await.status, TurnStatus::Completed);
+    let done = |event: &AgentEvent| {
+        matches!(
+            event,
+            AgentEvent::Item {
+                body: ItemBody::Compacted {
+                    state: CompactState::Done,
+                    ..
+                },
+                ..
+            }
+        )
+    };
+    assert_eq!(count(&client, done), 1);
+
+    // While a turn runs it waits for the end, or Codex would stop that turn.
+    client.prompt("long").await;
+    first_text(&mut client).await;
+    client.prompt("/compact").await;
+    client.prompt("after").await;
+    for _ in 0..3 {
+        assert_eq!(client.ended().await.status, TurnStatus::Completed);
+    }
+    assert_eq!(count(&client, done), 2);
+    assert!(client.answers(0).contains("You said: after"));
+    assert_eq!(client.say("more").await, "You said: more");
+}
+
+#[tokio::test]
+async fn older_versions_say_what_they_cannot_do() {
+    let world = World::new();
+    let spec = with_env(spec(&world), "RUSTYCREW_FAKE_OLD", "1");
+    let mut client = Client::start(spec).await;
+    for command in ["/compact", "/goal", "/goal x"] {
+        client.prompt(command).await;
+        let ended = client.ended().await;
+        assert_eq!(ended.status, TurnStatus::Failed);
+        assert!(ended.error.unwrap().contains("Update Codex"), "{command}");
+    }
+    assert_eq!(client.say("fine").await, "You said: fine");
+}
+
+#[tokio::test]
+async fn a_goal_goes_on_until_it_is_reached() {
+    let world = World::new();
+    let mut client = started(&world).await;
+    client.prompt("/goal").await;
+    client.ended().await;
+    client.prompt("/goal Ship it").await;
+    // The one that was asked for, then two that Codex begins by itself.
+    for _ in 0..3 {
+        assert_eq!(client.ended().await.status, TurnStatus::Completed);
+    }
+    let text = client.answers(0);
+    assert!(text.contains("Step 2 towards: Ship it"), "{text}");
+    let told: Vec<String> = notices(&client).into_iter().map(|(_, text)| text).collect();
+    assert!(told[0].starts_with("There is no goal"), "{told:?}");
+    assert!(told[1].contains("reached"), "{told:?}");
+    client.prompt("/goal").await;
+    client.ended().await;
+    let told = notices(&client).pop().unwrap().1;
+    assert_eq!(told, "Goal (reached, 30 tokens used): Ship it");
+    client.prompt("/goal clear").await;
+    client.ended().await;
+    client.prompt("/goal resume").await;
+    client.ended().await;
+    assert!(
+        notices(&client)
+            .pop()
+            .unwrap()
+            .1
+            .starts_with("There is no goal")
+    );
+}
+
+#[tokio::test]
+async fn stopping_pauses_a_goal() {
+    let world = World::new();
+    let mut client = started(&world).await;
+    client.prompt("/goal go on forever").await;
+    client.ended().await;
+    client
+        .until(|event| matches!(event, AgentEvent::TurnStarted).then_some(()))
+        .await;
+    client.send(AgentCommand::Interrupt).await;
+    assert_eq!(client.ended().await.status, TurnStatus::Interrupted);
+    client.prompt("/goal").await;
+    client.ended().await;
+    assert!(
+        notices(&client)
+            .pop()
+            .unwrap()
+            .1
+            .starts_with("Goal (paused")
+    );
+    // An ordinary message does not wake it up.
+    assert_eq!(client.say("hello").await, "You said: hello");
+    let started = |client: &Client| count(client, |e| matches!(e, AgentEvent::TurnStarted));
+    let before = started(&client);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    client.say("still here").await;
+    assert_eq!(started(&client), before);
+
+    client.prompt("/goal resume").await;
+    client.ended().await;
+    client
+        .until(|event| matches!(event, AgentEvent::TurnStarted).then_some(()))
+        .await;
+    // Other rights only count from a turn that is asked for.
+    client
+        .send(configure(None, None, PermissionMode::AcceptEdits))
+        .await;
+    client.ended().await;
+    client.prompt("/goal").await;
+    client.ended().await;
+    let told = notices(&client).pop().unwrap().1;
+    assert!(told.starts_with("Goal (paused"), "{told}");
+}
+
+#[tokio::test]
+async fn a_plan_outside_plan_mode_is_text() {
     let world = World::new();
     let mut client = started(&world).await;
     client.prompt("plan notes.md").await;

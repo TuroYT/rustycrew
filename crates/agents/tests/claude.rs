@@ -276,6 +276,38 @@ async fn an_approved_plan_changes_the_mode() {
 }
 
 #[tokio::test]
+async fn plan_mode_asks_even_when_a_rule_of_the_user_allows_the_command() {
+    let world = World::new();
+    let mut spec = spec(&world);
+    spec.plan = true;
+    spec.mode = PermissionMode::FullAccess;
+    spec.launch
+        .env
+        .insert("RUSTYCREW_FAKE_ALLOWED".into(), "1".into());
+    let mut client = Client::start(spec).await;
+    client.prompt("run `touch made.txt`").await;
+    let (id, body) = client.request().await;
+    let RequestBody::Approval { title, .. } = body else {
+        panic!("{body:?}");
+    };
+    assert_eq!(title, "touch made.txt");
+    client
+        .respond(&id, RequestAnswer::Deny { feedback: None })
+        .await;
+    client.ended().await;
+    assert!(world.file("made.txt").is_none());
+
+    // What only looks goes on without a question.
+    assert!(client.say("run `echo fine`").await.contains("Done."));
+    // Out of plan mode, the rule counts again.
+    client
+        .send(configure(None, None, PermissionMode::Supervised))
+        .await;
+    client.say("run `touch made.txt`").await;
+    assert!(world.file("made.txt").is_some());
+}
+
+#[tokio::test]
 async fn task_lists_are_one_row() {
     let world = World::new();
     let mut client = started(&world).await;

@@ -17,6 +17,10 @@ agents, and what holds an agent back is its own code. If you want a wall between
 your files, run the whole server under another user account, in a container or in a virtual
 machine.
 
+[Plan mode](threads.md#plans) is the exception: RustyCrew asks you itself before an agent changes
+something, also when the settings of the agent would allow it. It reads the commands to do so, which is
+a safeguard against haste and not a wall either.
+
 **Full access** means that the agent asks nothing. A repository, a web page or an issue that the
 agent reads can contain instructions meant for it, so think of this before you give full access
 to one that works on the code of strangers.

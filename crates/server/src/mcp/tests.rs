@@ -1164,32 +1164,27 @@ async fn a_planning_thread_gets_nothing_done_through_others() {
 }
 
 #[tokio::test]
-async fn a_planning_thread_hands_nothing_to_an_agent_that_cannot_plan() {
+async fn what_a_planning_thread_hands_to_codex_is_planned_too() {
     let world = World::new().await;
     let codex = |settings: &mut Settings| {
         let mut agent = settings.agents[&"fake".into()].clone();
         agent.driver = Some(Driver::Codex);
-        settings.agents.insert("noplan".into(), agent);
+        settings.agents.insert("codex2".into(), agent);
     };
     world.set(codex).await;
     let me = caller(&world, PermissionMode::FullAccess).await;
-    let set = async |plan| {
-        let mut thread = world.stored(&me).await;
-        thread.config.plan = plan;
-        world.app.store.thread_save(&thread).await.unwrap();
-    };
-    set(true).await;
-    let before = world.app.store.threads(false).await.unwrap().len();
-    for name in ["thread_start", "delegate_task", "schedule_create"] {
-        let arguments = json!({ "agent": "noplan", "task": "x", "prompt": "x", "name": "x", "every_minutes": 5 });
-        let text = tool_error(&world, &me, name, arguments).await;
-        assert!(text.contains("cannot plan"), "{name}: {text}");
-    }
-    assert_eq!(world.app.store.threads(false).await.unwrap().len(), before);
-    assert!(world.app.store.schedules().await.unwrap().is_empty());
-    // Without a plan such an agent may be used.
-    set(false).await;
-    tool(&world, &me, "thread_start", json!({ "agent": "noplan" })).await;
+    let mut thread = world.stored(&me).await;
+    thread.config.plan = true;
+    world.app.store.thread_save(&thread).await.unwrap();
+    let made = tool(
+        &world,
+        &me,
+        "thread_start",
+        json!({ "agent": "codex2", "plan": false }),
+    )
+    .await;
+    let id = ThreadId::from(made["thread_id"].as_str().unwrap());
+    assert!(world.stored(&id).await.config.plan);
 }
 
 #[tokio::test]

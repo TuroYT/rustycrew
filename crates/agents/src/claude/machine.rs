@@ -33,7 +33,7 @@ use std::{
 /// Model name of messages Claude Code writes itself.
 const SYNTHETIC: &str = "<synthetic>";
 /// The tools that run a command in the folder where the last one left the shell.
-const SHELLS: &str = "Bash|PowerShell|Monitor";
+const SHELLS: [&str; 3] = ["Bash", "PowerShell", "Monitor"];
 /// How Claude Code begins to tell the user that a script of Code Mode failed.
 const SCRIPT_FAILED: &str = "Code that Claude ran failed";
 /// What to do about a model that is refused.

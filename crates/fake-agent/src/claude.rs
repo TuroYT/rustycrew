@@ -3,6 +3,7 @@
 //! Frames have the shape recorded from Claude Code 2.1. `RUSTYCREW_FAKE_OLD=1` acts
 //! like a version that takes the effort only at start and reports only running totals.
 //! `RUSTYCREW_FAKE_MODEL` is the model that the user set in the program.
+//! `RUSTYCREW_FAKE_ALLOWED` is a rule of the user that lets every command through.
 //! `RUSTYCREW_FAKE_RESUME` keeps it from resuming a conversation that exists: with `crash` it
 //! ends without a word, with `refuse` it says that something else is wrong, and with `lost` it
 //! says that there is no such conversation once a file called `enough` is in its home.
@@ -234,8 +235,12 @@ struct Claude {
     options: Options,
     session: Session,
     cwd: PathBuf,
-    /// Whom to tell the folder of a command before it runs.
-    folder_hook: Option<String>,
+    /// Whom to tell about a call before it runs.
+    hook: Option<String>,
+    /// The hook wants the user to be asked about the last call.
+    must_ask: bool,
+    /// A rule of the user lets every command through, in plan mode too.
+    allowed: bool,
     old: bool,
     input: mpsc::Receiver<String>,
     closed: bool,
@@ -276,7 +281,9 @@ impl Claude {
             options,
             session,
             cwd,
-            folder_hook: None,
+            hook: None,
+            must_ask: false,
+            allowed: std::env::var_os("RUSTYCREW_FAKE_ALLOWED").is_some(),
             old: std::env::var_os("RUSTYCREW_FAKE_OLD").is_some(),
             input,
             closed: false,
@@ -580,7 +587,7 @@ impl Claude {
         let answer = match subtype {
             "initialize" => {
                 let hook = &request["hooks"]["PreToolUse"][0];
-                self.folder_hook = hook["hookCallbackIds"][0].as_str().map(str::to_owned);
+                self.hook = hook["hookCallbackIds"][0].as_str().map(str::to_owned);
                 Ok(json!({
                 "commands": commands(), "models": models(), "agents": [], "output_style": "default",
                 "claude_code_version": env!("CARGO_PKG_VERSION"), "session_state": "idle",
@@ -664,15 +671,6 @@ impl Claude {
 
     /// Sends a permission request and waits for its answer.
     fn request(&mut self, tool: &str, id: &str, input: &Value, hint: Value) -> Step<Value> {
-        if let Some(hook) = self.folder_hook.clone().filter(|_| tool == "Bash") {
-            self.ask_client(&json!({
-                "subtype": "hook_callback", "callback_id": hook, "tool_use_id": id,
-                "input": {
-                    "hook_event_name": "PreToolUse", "cwd": self.cwd, "tool_name": tool,
-                    "tool_input": input, "tool_use_id": id,
-                },
-            }))?;
-        }
         let mut request = json!({
             "subtype": "can_use_tool", "tool_name": tool, "display_name": tool,
             "input": input, "tool_use_id": id,
@@ -839,7 +837,8 @@ impl Stage for Claude {
         let mode = self.options.mode.as_str();
         Policy {
             edits: matches!(mode, "acceptEdits" | "auto" | "bypassPermissions"),
-            commands: matches!(mode, "auto" | "bypassPermissions"),
+            commands: !self.must_ask
+                && (self.allowed || matches!(mode, "auto" | "bypassPermissions")),
             planning: mode == "plan",
         }
     }
@@ -927,7 +926,19 @@ impl Stage for Claude {
 
     fn begin(&mut self, tool: &Tool) -> Step<String> {
         let (name, input) = self.native(tool);
-        Ok(self.tool_use(name, &input))
+        let id = self.tool_use(name, &input);
+        self.must_ask = false;
+        if let Some(hook) = self.hook.clone() {
+            let answer = self.ask_client(&json!({
+                "subtype": "hook_callback", "callback_id": hook, "tool_use_id": id,
+                "input": {
+                    "hook_event_name": "PreToolUse", "cwd": self.cwd, "tool_name": name,
+                    "tool_input": input, "tool_use_id": id, "permission_mode": self.options.mode,
+                },
+            }))?;
+            self.must_ask = answer["hookSpecificOutput"]["permissionDecision"] == "ask";
+        }
+        Ok(id)
     }
 
     fn permit(&mut self, id: &str, tool: &Tool) -> Step<Verdict> {
