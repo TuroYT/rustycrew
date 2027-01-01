@@ -141,33 +141,52 @@ fn length_of_key(text: &str) -> Option<usize> {
     (dotted && is_random(word)).then_some(word.len())
 }
 
-/// Blocks of private keys, also one whose end was not copied.
+/// Blocks of private keys, also one whose end was not copied. The lines may be gone, as in the
+/// value of a variable, or written `\n`, as in JSON: only the dashes say where the parts are.
 fn private_keys(text: &str) -> Vec<Range<usize>> {
     const BEGIN: &str = "-----BEGIN ";
+    const END: &str = "-----END ";
     // not translated
     const KIND: &str = "PRIVATE KEY";
     const DASHES: &str = "-----";
+    let rest = |from: usize| text.get(from..).unwrap_or_default();
     let mut places = Vec::new();
     let mut from = 0;
-    while let Some(start) = text[from..].find(BEGIN).map(|at| from + at) {
+    while let Some(start) = rest(from).find(BEGIN).map(|at| from + at) {
         from = start + BEGIN.len();
-        let line = text[from..].lines().next().unwrap_or_default();
-        if !line.contains(KIND) {
+        let Some((kind, _)) = rest(from).split_once(DASHES) else {
+            break;
+        };
+        if !kind.ends_with(KIND) || kind.contains('\n') {
             continue;
         }
-        let end = text[from..].find("-----END ").map(|at| from + at);
-        let end = end.map_or(text.len(), |at| {
-            let after = at + DASHES.len();
-            let close = text[after..].find(DASHES);
-            close.map_or(text.len(), |close| after + close + DASHES.len())
-        });
-        // The first line alone is somebody who writes about keys.
-        if text[from + line.len()..end].trim().len() >= 20 {
+        let body = from + kind.len() + DASHES.len();
+        let (body_end, end) = match rest(body).find(END) {
+            Some(at) => {
+                let label = body + at + END.len();
+                let close = rest(label).find(DASHES);
+                let end = close.map_or(text.len(), |close| label + close + DASHES.len());
+                (body + at, end)
+            }
+            None => (text.len(), text.len()),
+        };
+        // Somebody who writes about keys has words there.
+        if text.get(body..body_end).is_some_and(has_key_data) {
             places.push(start..end);
+            from = end;
+        } else {
+            from = body;
         }
-        from = end.max(from);
     }
     places
+}
+
+/// Whether there is a piece of base64 that is longer than words are.
+fn has_key_data(body: &str) -> bool {
+    let is_data = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=');
+    body.as_bytes()
+        .split(|byte| !is_data(byte))
+        .any(|piece| piece.len() >= 20)
 }
 
 /// The values of `API_KEY=…`, `"api_key": "…"` and the like.
@@ -322,6 +341,47 @@ mod tests {
             "-----BEGIN PUBLIC KEY-----\nabcdefghijklmnopqrstuvwxyz\n-----END PUBLIC KEY-----",
         ] {
             assert!(found(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_private_key_without_its_lines_is_found_too() {
+        let (begin, end) = ("-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----");
+        let data = body(64);
+        let flat = format!("{begin} {data} {data} {end}");
+        let joined = format!("{begin}{data}{end}");
+        let escaped = format!("{begin}\\n{data}\\n{data}\\n{end}");
+        for key in [&flat, &joined, &escaped] {
+            for text in [
+                key.clone(),
+                format!("{key} then é some more words"),
+                format!("{key}\nthen another line"),
+                format!("{{\"private_key\": \"{key}\\n\", \"type\": \"x\"}}"),
+                format!("PRIVATE_KEY=\"{key}\""),
+                format!("PRIVATE_KEY=\"{key}\"\nOTHER=1"),
+            ] {
+                assert_eq!(found(&text), [key.as_str()], "{text}");
+            }
+        }
+        let twice = format!("{flat} and {joined}");
+        assert_eq!(found(&twice), [flat.as_str(), joined.as_str()]);
+        // Cut before or in its end: all that is left is the key.
+        for cut in [
+            format!("{begin} {data}"),
+            format!("{begin}{data}-----END "),
+            format!("{begin}{data}-----END PRIVATE KEY--"),
+        ] {
+            assert_eq!(found(&cut), [cut.as_str()]);
+        }
+        for text in [
+            format!("{begin}{end}"),
+            format!("{begin} {end} é"),
+            format!("{end} {begin}"),
+            format!("{begin} is the first line of such a file, é"),
+            "-----BEGIN PRIVATE KEY".to_owned(),
+            "-----BEGIN é-----END ".to_owned(),
+        ] {
+            assert!(found(&text).is_empty(), "{text}");
         }
     }
 
