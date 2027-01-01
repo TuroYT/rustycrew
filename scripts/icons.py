@@ -187,6 +187,7 @@ def main():
     png(svg("icon", scale=0.9, full=True), 180, f"{public}/apple-touch-icon.png")
     png(svg("icon"), 256, "crates/desktop/icons/rustycrew.png")
     ico(svg("icon"), "crates/desktop/windows/rustycrew.ico")
+    png(svg("icon", scale=0.9, full=True), 1024, "ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
     if ANDROID.is_dir():
         android()
 

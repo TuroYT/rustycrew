@@ -1,0 +1,4 @@
+NSCameraUsageDescription = "To scan the pairing code, and to take a picture for a message.";
+NSMicrophoneUsageDescription = "To dictate a message.";
+NSFaceIDUsageDescription = "To unlock RustyCrew, if you turn on its lock.";
+NSLocalNetworkUsageDescription = "To reach your machines on your own network.";

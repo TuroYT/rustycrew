@@ -85,7 +85,8 @@ https://github.com/googlefonts/atkinson-hyperlegible-next-mono
 The files atkinson-*.woff2 in crates/web/public/fonts, reduced to Latin letters. Their
 licences, the SIL Open Font License 1.1, are atkinson-next-OFL.txt and
 atkinson-mono-OFL.txt in the same folder. The Android app also has
-atkinson-next and atkinson-mono as .ttf files in android/app/src/main/res/font.
+atkinson-next and atkinson-mono as .ttf files in android/app/src/main/res/font, and so
+has the app for iPhone and iPad.
 
 ================================================================================
 Black Han Sans
