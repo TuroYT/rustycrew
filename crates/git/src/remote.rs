@@ -260,8 +260,8 @@ impl Repo {
         self.watch.step("Fetching");
         let refspec = format!("+refs/heads/{branch}:refs/remotes/{target}");
         let run = self
-            .git_without_foreign_hooks(None)
-            .await?
+            .git_with_own_hooks()
+            .await
             .args(["fetch", "--progress", "--", &remote])
             .arg(&refspec)
             .timeout(SLOW)
@@ -277,7 +277,7 @@ impl Repo {
         Err(failure(command, &output))
     }
 
-    /// Fast-forward only. Hooks that are files of the branch do not run.
+    /// Fast-forward only. Only plain hooks of the git folder run.
     pub async fn pull(&self) -> Result<()> {
         let repo = self.clone();
         finish(async move { repo.pull_branch().await }).await
@@ -291,8 +291,8 @@ impl Repo {
             return invalid(format!("`{branch}` does not follow a remote branch yet."));
         };
         self.watch.step("Fetching");
-        self.git_without_foreign_hooks(None)
-            .await?
+        self.git_with_own_hooks()
+            .await
             .args(["fetch", "--progress", "--", &tracking.remote])
             .arg(&tracking.reference)
             .timeout(SLOW)
@@ -306,8 +306,8 @@ impl Repo {
         let _alone = lock.write().await;
         self.watch.step("Updating the files");
         let run = self
-            .git_without_foreign_hooks(None)
-            .await?
+            .git_with_own_hooks()
+            .await
             // By default git overwrites ignored files that the new commits contain.
             .args(["merge", "--ff-only", "--no-overwrite-ignore", "--quiet"])
             .arg(new)

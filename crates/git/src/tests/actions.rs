@@ -298,31 +298,62 @@ async fn pulling_the_branch_of_a_pull_request_runs_none_of_its_hooks() {
 }
 
 #[tokio::test]
-async fn the_hooks_of_the_user_still_run() {
-    for outside in [false, true] {
-        let sandbox = Sandbox::new();
-        sandbox.git(["branch", "other"]);
-        let folder = if outside {
-            sandbox.outside("my hooks é")
+async fn the_plain_hooks_of_the_git_folder_still_run() {
+    let sandbox = Sandbox::new();
+    sandbox.git(["branch", "other"]);
+    let mark = biting_hooks(&sandbox, &sandbox.path.join(".git/hooks"));
+    let repo = with_gh(&sandbox, "git switch -q --detach other").await;
+    repo.switch("other", false).await.unwrap();
+    assert!(bites(&mark).contains("post-checkout"), "switch");
+    let path = sandbox.outside("w");
+    let worktree = repo.worktree_add(&path, "w", "main").await.unwrap();
+    assert!(bites(&mark).contains("post-checkout"), "add");
+    worktree.switch("main", false).await.unwrap();
+    assert!(bites(&mark).contains("post-checkout"), "linked");
+    // Except for the work of somebody else.
+    let theirs = sandbox.outside("pr-7");
+    repo.pull_request_worktree(&theirs, 7).await.unwrap();
+    assert_eq!(bites(&mark), "");
+
+    // A folder chosen by a setting stays off, wherever it is.
+    let outside = sandbox.outside("my hooks é");
+    biting_hooks(&sandbox, &outside);
+    sandbox.git(["config", "core.hooksPath", outside.to_str().unwrap()]);
+    repo.switch("new", true).await.unwrap();
+    assert_eq!(bites(&mark), "", "setting");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn hooks_behind_a_symlink_stay_off() {
+    use std::os::unix::fs::symlink;
+    // The branch `theirs` has `hooks`, `main` has not: from there the links lead nowhere.
+    for is_folder in [false, true] {
+        let (sandbox, mark) = on_their_branch("hooks");
+        sandbox.git(["config", "--unset", "core.hooksPath"]);
+        let usual = sandbox.path.join(".git/hooks");
+        fs::remove_dir_all(&usual).unwrap();
+        if is_folder {
+            symlink("../hooks", &usual).unwrap();
         } else {
-            sandbox.path.join(".git/hooks")
-        };
-        let mark = biting_hooks(&sandbox, &folder);
-        if outside {
-            sandbox.git(["config", "core.hooksPath", folder.to_str().unwrap()]);
+            fs::create_dir(&usual).unwrap();
+            symlink("../../hooks/post-checkout", usual.join("post-checkout")).unwrap();
         }
-        let repo = with_gh(&sandbox, "git switch -q --detach other").await;
-        repo.switch("other", false).await.unwrap();
-        assert!(bites(&mark).contains("post-checkout"), "switch {outside}");
+        // The trap works: git alone follows the link, also when it led nowhere before.
+        sandbox.git(["switch", "-q", "main"]);
+        bites(&mark);
+        assert!(!usual.join("post-checkout").exists());
+        sandbox.git(["switch", "-q", "theirs"]);
+        assert!(bites(&mark).contains("post-checkout"), "{is_folder}");
+
+        let repo = sandbox.repo().await;
+        repo.switch("main", false).await.unwrap();
+        assert_eq!(bites(&mark), "", "link to a file or folder, {is_folder}");
+        repo.switch("theirs", false).await.unwrap();
+        assert_eq!(bites(&mark), "", "dangling link, {is_folder}");
         let path = sandbox.outside("w");
-        let worktree = repo.worktree_add(&path, "w", "main").await.unwrap();
-        assert!(bites(&mark).contains("post-checkout"), "add {outside}");
-        worktree.switch("main", false).await.unwrap();
-        assert!(bites(&mark).contains("post-checkout"), "linked {outside}");
-        // Except for the work of somebody else.
-        let theirs = sandbox.outside("pr-7");
-        repo.pull_request_worktree(&theirs, 7).await.unwrap();
-        assert_eq!(bites(&mark), "");
+        repo.worktree_add(&path, "w", "main").await.unwrap();
+        assert_eq!(bites(&mark), "", "worktree, {is_folder}");
     }
 }
 

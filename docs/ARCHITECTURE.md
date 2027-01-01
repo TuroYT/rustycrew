@@ -256,7 +256,8 @@ as untrusted. Checks and bots are not heard on the pull request of a stranger, n
 did not name. No bot is heard either once anybody unknown wrote on the pull request, or when a part of it
 is missing from the answer: a bot can repeat what it was told. `gh pr checkout` and the worktree made for
 it run with the git hooks off, since a branch can bring its own. Switching, fetching, pulling and other
-new worktrees keep the hooks of the user, unless `core.hooksPath` leads into a working tree (`git/src/hooks.rs`).
+new worktrees run hooks only when `core.hooksPath` is not set and the common `hooks` folder is a real one
+with nothing but regular files (`git/src/hooks.rs`).
 
 Reads that must stay cheap on big repositories (`GitTotals`, `GitBranches`, `GitFileLines`,
 `FilesGrep`) are bounded in time, size and count, and say when they cut.

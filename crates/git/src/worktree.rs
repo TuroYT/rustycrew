@@ -45,8 +45,8 @@ impl Repo {
         let _alone = lock.write().await;
         let was_listed = self.is_listed(path).await;
         let added = self
-            .git_without_foreign_hooks(Some(path))
-            .await?
+            .git_with_own_hooks()
+            .await
             .args(["worktree", "add", "--quiet", "--no-track", "-b", branch])
             .arg("--")
             .arg(path)
@@ -222,30 +222,20 @@ impl Repo {
         Ok(())
     }
 
-    /// The main folder first.
-    async fn list_worktrees(&self) -> Result<Vec<Listed>> {
+    /// The main folder, and the worktree at `path`, whose folder may be gone.
+    async fn find_worktree(&self, path: &Path) -> Result<(PathBuf, Option<Listed>)> {
         let list = |options: &'static [&'static str]| {
             self.git()
                 .args(["worktree", "list", "--porcelain"])
                 .args(options.iter().copied())
         };
         let output = list(&["-z"]).output().await?;
-        Ok(if output.ok() {
+        let listed = if output.ok() {
             parse(&output.stdout, 0)
         } else {
             // Git before 2.36. A path with a newline is then not found, and so refused.
             parse(&list(&[]).stdout().await?, b'\n')
-        })
-    }
-
-    pub(crate) async fn worktree_paths(&self) -> Result<Vec<PathBuf>> {
-        let listed = self.list_worktrees().await?;
-        Ok(listed.into_iter().map(|worktree| worktree.path).collect())
-    }
-
-    /// The main folder, and the worktree at `path`, whose folder may be gone.
-    async fn find_worktree(&self, path: &Path) -> Result<(PathBuf, Option<Listed>)> {
-        let listed = self.list_worktrees().await?;
+        };
         let main = listed
             .first()
             .map_or_else(|| self.top.clone(), |main| main.path.clone());
@@ -331,7 +321,7 @@ async fn remove_rest(path: &Path) -> Result<()> {
 }
 
 /// Follows symlinks in the part of the path that exists.
-pub(crate) fn resolve(path: &Path) -> PathBuf {
+fn resolve(path: &Path) -> PathBuf {
     if let Ok(real) = canonicalize(path) {
         return real;
     }

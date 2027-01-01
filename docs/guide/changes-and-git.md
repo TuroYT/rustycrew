@@ -96,9 +96,10 @@ server. Each action needs a click, and read-only devices do not see them.
 the end of a line opens the thread of that pull request, or starts one in a new worktree on its
 branch. The commands that prepare a worktree do not run there, since they would run code of its author
 that you have not read. Run them yourself once you have. Git hooks do not run either while the branch is
-checked out. Hooks that are files of the project (`core.hooksPath` in the folder, as with husky) also stay
-off when RustyCrew switches branch, fetches, pulls or makes a worktree: a pull request could have changed
-them. Your other hooks run there as usual.
+checked out. When RustyCrew switches branch, fetches, pulls or makes another worktree, only plain files in
+`.git/hooks` run. Hooks set with `core.hooksPath`, as husky does, stay off there, and so do all of them
+if `.git/hooks` holds a symlink or a folder: a pull request could have changed what they lead to.
+Commits and pushes run your hooks as usual.
 
 To merge later by itself, mark a draft as ready, delete the branch, or answer and resolve one remark on
 a line, go to GitHub with **Open in browser**.

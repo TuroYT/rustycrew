@@ -14,8 +14,8 @@ use std::path::Path;
 
 impl Repo {
     /// Switches to a local branch, or to a new local one that follows the named remote
-    /// branch. Git refuses when it would lose changes, ignored files included. Hooks that are
-    /// files of the branch do not run.
+    /// branch. Git refuses when it would lose changes, ignored files included. Only
+    /// plain hooks of the git folder run.
     pub async fn switch(&self, branch: &str, create: bool) -> Result<()> {
         let (repo, branch) = (self.clone(), branch.to_owned());
         finish(async move {
@@ -23,8 +23,8 @@ impl Repo {
             let lock = tree_lock(&repo.top);
             let _alone = lock.write().await;
             let run = repo
-                .git_without_foreign_hooks(None)
-                .await?
+                .git_with_own_hooks()
+                .await
                 .args(["switch", "--quiet", "--no-overwrite-ignore", "--no-guess"])
                 .timeout(SLOW);
             let run = if create {
