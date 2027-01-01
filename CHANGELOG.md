@@ -6,6 +6,8 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+## [0.4.5] - 2027-01-01
+
 ### Security
 
 - A thread that an agent started no longer runs the setup commands of its project while it plans,
