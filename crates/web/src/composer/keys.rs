@@ -157,7 +157,9 @@ fn private_keys(text: &str) -> Vec<Range<usize>> {
         let Some((kind, _)) = rest(from).split_once(DASHES) else {
             break;
         };
-        if !kind.ends_with(KIND) || kind.contains('\n') {
+        // PGP says `PRIVATE KEY BLOCK`.
+        let is_private = kind.trim_end_matches(" BLOCK").ends_with(KIND);
+        if !is_private || kind.contains('\n') {
             continue;
         }
         let body = from + kind.len() + DASHES.len();
@@ -382,6 +384,23 @@ mod tests {
             "-----BEGIN é-----END ".to_owned(),
         ] {
             assert!(found(&text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_pgp_key_is_found_too() {
+        let data = body(64);
+        let block = |kind: &str, line: &str| {
+            format!(
+                "-----BEGIN PGP {kind} KEY BLOCK-----{line}Version: GnuPG v2{line}{line}{data}{line}=aB3d{line}-----END PGP {kind} KEY BLOCK-----"
+            )
+        };
+        for line in ["\n", " ", "\\n"] {
+            let key = block("PRIVATE", line);
+            for text in [key.clone(), format!("é {key} then more words")] {
+                assert_eq!(found(&text), [key.as_str()], "{text}");
+            }
+            assert!(found(&block("PUBLIC", line)).is_empty());
         }
     }
 
