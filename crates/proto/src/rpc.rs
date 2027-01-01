@@ -267,6 +267,8 @@ rpcs! {
     /// What a picture, video or sound file is, before it is loaded. Its bytes come from
     /// `GET /api/threads/{id}/media`.
     private FileMedia { thread_id: ThreadId, path: String } -> MediaInfo;
+    /// How many pages a PDF has. Their pictures come from `GET /api/threads/{id}/pdf`.
+    private PdfInfo { thread_id: ThreadId, path: String } -> PdfPages;
     /// Fails with `Conflict` when the file no longer matches `version`. `None` creates it.
     write FileWrite { thread_id: ThreadId, path: String, text: String, version: Option<String> } -> String;
     /// Searches the text of the files git would list: `.gitignore` is respected.

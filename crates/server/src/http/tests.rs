@@ -1,6 +1,7 @@
 //! End to end over a real port, with a temporary data folder.
 
 mod media;
+mod pdf;
 mod peer;
 
 use super::*;

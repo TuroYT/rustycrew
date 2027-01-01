@@ -113,7 +113,10 @@ Other programs do use the network:
   from time to time.
 - **The built-in browser** loads the pages that you and the agents open in it, and nothing before that.
 - **Links and images** in a conversation: a link opens when you click it. Images from other
-  sites are not loaded.
+  sites are not loaded. Pictures of the folder of the thread are shown, to a device with full
+  access only.
+- **PDF files** are drawn into pictures by the server. A script, a link or a remote file that a
+  PDF holds is never run, followed or loaded.
 
 ## Pages of the built-in browser
 

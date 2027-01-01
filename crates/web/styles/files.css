@@ -570,3 +570,30 @@
     min-height: var(--control-height-sm);
   }
 }
+
+/* A PDF: its pages and zoom, then the page, which scrolls. */
+.files-pdf-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.75rem;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.files-pdf-bar .grow {
+  flex: 1;
+}
+.files-pdf {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.75rem;
+}
+.files-pdf img {
+  display: block;
+  /* Centred, and scrolled from its left edge when it is wider than the panel. */
+  margin-inline: auto;
+  max-width: none;
+  box-shadow: 0 0 0 1px var(--border);
+}

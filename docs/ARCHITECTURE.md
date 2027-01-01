@@ -258,6 +258,9 @@ Reads that must stay cheap on big repositories (`GitTotals`, `GitBranches`, `Git
 - `GET /api/threads/{id}/media` serves a picture, video or sound of a thread's workspace to a device
   with full access, whole or one range of it. Only types told by the first bytes are served, never a
   page or an SVG, under `nosniff` and a sandbox policy.
+- `GET /api/threads/{id}/pdf` draws a page of a PDF of the workspace (`server/pdf`, with `hayro`)
+  as a PNG, or hands out the file as a download. At most two at once, 50 MB, 8 million pixels and 30
+  seconds; a panic of the reader is an error. Clients never run what a PDF carries.
 - `GET /api/projects/{id}/icon` serves a favicon from fixed paths in the project, typed from its
   content, under `nosniff` and a sandbox policy, because an SVG can hold script.
 

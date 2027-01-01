@@ -6,6 +6,12 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- PDF files of the folder open page by page, with zoom.
+- Pictures of the folder that a reply inserts show in the reply. Those of websites stay links.
+- A file written in a terminal, such as `src/main.rs:12`, opens with Ctrl+click or from the menu.
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

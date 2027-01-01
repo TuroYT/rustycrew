@@ -26,6 +26,10 @@ the browser or the [desktop window](desktop-window.md). When one cannot be shown
 On the server's own computer, **Open in system app** hands it to the usual program. SVG files are
 shown as pictures without running their scripts.
 
+A picture of the folder that a reply inserts with `![text](out/shot.png)` shows in the reply;
+press it to see it larger. SVG files stay links. Pictures from a website are never loaded: they
+stay links, so that reading a reply tells that site nothing.
+
 Through [Connect](pairing.md) and in the Android app, a file is loaded whole, so only files up to
 20 MB are shown. Read-only devices see no files.
 
@@ -35,6 +39,11 @@ were editing it. Saving replaces that change." You then choose **Compare**, **Sa
 
 Select lines and choose **Comment on the selected lines** to send them to the agent with a
 remark. In the message field, `@` mentions a file without opening it.
+
+A PDF shows one page at a time, with **Previous page**, **Next page** and zoom. The server draws
+the pages, so it works on a phone too. You cannot search or select its text there: **Save file**
+or **Open in system app** for that. A PDF larger than 50 MB or protected by a password is not
+shown. Some rare fonts or effects may look different from a full PDF reader.
 
 ## Open it in your editor
 
@@ -58,6 +67,11 @@ Terminals run on the server. They go on when you close the page, and their recen
 there again when you come back. They end with the server.
 
 Select text in a terminal and choose **Add to chat** to give it to the agent.
+
+`Ctrl`+click (`⌘`+click on a Mac) opens a web address, or a file such as `src/main.rs:12` at
+its line. The right click, or a long press, offers the same and **Copy path**. Only files in the
+folder of the thread are links: paths of the system or of your libraries stay plain text. A name
+with no folder and no line number, as `ls` prints it, is not a link either.
 
 ## Project actions
 

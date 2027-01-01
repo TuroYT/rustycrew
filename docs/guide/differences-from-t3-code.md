@@ -30,6 +30,9 @@ is about the versions we compared, in December 2026.
   floating window.
 - Workflows of its own, and visual replies made by tools. The workflows and subagents that Claude Code
   starts are shown.
+- In PDF files: searching and selecting their text.
+- Pictures of websites in replies: they stay links.
+- Terminal links to files outside the folder of the thread.
 - Issue trackers such as Jira and Linear, and secret managers.
 - Pull requests on other hosts than GitHub.
 - Guest links to one thread.

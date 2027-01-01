@@ -248,12 +248,14 @@ const SYSTEM: &str = "system";
 /// Opens a picture, video or sound with what the system uses for it. Nothing else: for other
 /// files that would be to run them.
 fn system(places: &Places, folder: &Path, file: &Path) -> Reply<Launch> {
-    let refused = || invalid("Only pictures, videos and sounds can be opened this way.");
+    let refused = || invalid("Only pictures, videos, sounds and PDF files can be opened this way.");
     let path = file.to_str().ok_or_else(refused)?;
-    let is_media = |path: &str| rustycrew_proto::media_kind(path).is_some();
-    let (_, info) = files::open_media(folder, path)?;
-    // The name decides which program starts, so it must say media too.
-    if info.mime.is_none() || !is_media(path) {
+    // The name decides which program starts, so it must say what the content is.
+    if rustycrew_proto::is_pdf(path) {
+        crate::pdf::open(folder, path)?;
+    } else if rustycrew_proto::media_kind(path).is_none()
+        || files::open_media(folder, path)?.1.mime.is_none()
+    {
         return Err(refused());
     }
     let names: &[&str] = if cfg!(windows) {

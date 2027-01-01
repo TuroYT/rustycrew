@@ -12,6 +12,7 @@ pub mod engine;
 pub mod http;
 pub mod hub;
 pub mod mcp;
+mod pdf;
 pub mod resets;
 pub mod scheduler;
 pub mod t3;

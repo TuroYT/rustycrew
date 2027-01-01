@@ -103,7 +103,7 @@ pub fn MediaView(
     }
 }
 
-fn name(path: &str) -> String {
+pub(super) fn name(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_owned()
 }
 
@@ -116,12 +116,12 @@ fn content_of(thread: &ThreadId, path: &str, info: &MediaInfo) -> Content {
 }
 
 /// Whether the server's machine is this one, with a way to hand files to the system.
-fn is_at_the_machine(app: App) -> bool {
+pub(super) fn is_at_the_machine(app: App) -> bool {
     editor::editors(app)
         .with(|editors| editors.iter().any(|found| found.id == editor::FILE_MANAGER))
 }
 
-fn open_with_system(app: App, thread: StoredValue<ThreadId>, path: StoredValue<String>) {
+pub(super) fn open_with_system(app: App, thread: StoredValue<ThreadId>, path: StoredValue<String>) {
     app.run(EditorOpen {
         folder: FolderRef::Thread(thread.get_value()),
         editor: SYSTEM.to_owned(),

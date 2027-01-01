@@ -6,6 +6,7 @@ mod edit;
 pub mod finder;
 mod folders;
 mod media;
+mod pdf;
 mod search;
 mod source;
 mod table;

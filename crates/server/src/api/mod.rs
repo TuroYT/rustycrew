@@ -202,6 +202,7 @@ pub async fn dispatch(app: &Shared, client: ClientId, device: &Device, call: Cal
         Call::FilesResolve(call) => done(search::resolve(app, call).await),
         Call::FileRead(call) => done(workspace_files::read(app, call).await),
         Call::FileMedia(call) => done(workspace_files::media(app, call).await),
+        Call::PdfInfo(call) => done(workspace_files::pdf(app, call).await),
         Call::FileWrite(call) => done(workspace_files::write(app, call).await),
         Call::FilesGrep(call) => done(grep::grep(app, call).await),
         Call::EditorsList(_) => done(Ok(editors::list(app, client))),
