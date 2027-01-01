@@ -177,8 +177,10 @@ impl Actor {
         };
         let (resume, fork) = past.unzip();
         let earlier = match &resume {
+            _ if clears => None,
+            Some(_) if fork != Some(true) => None,
+            _ if self.thread.is_side() => self.beside_what(&turn, resume.is_some()).await?,
             Some(_) => None,
-            None if clears => None,
             None => transcript::before(&self.app, &self.id, &turn).await?,
         };
         let offer = start.offer;
@@ -228,7 +230,7 @@ impl Actor {
         };
         self.app.config.mark(&mut launch);
         let url = &self.app.config.local_url;
-        let mut offer = Offer::of(&self.app, &self.thread.project_id).await?;
+        let mut offer = Offer::of(&self.app, &self.thread).await?;
         if !capabilities(launch.driver).mcp || url.is_empty() {
             offer = Offer::default();
         }

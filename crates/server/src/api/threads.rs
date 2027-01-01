@@ -49,7 +49,10 @@ pub async fn delete(app: &Shared, call: ThreadDelete) -> Reply<()> {
 }
 
 pub async fn archived(app: &Shared) -> Reply<Vec<Thread>> {
-    app.store.threads(true).await.map_err(internal)
+    let mut threads = app.store.threads(true).await.map_err(internal)?;
+    // They come back with their thread.
+    threads.retain(|thread| !thread.is_side());
+    Ok(threads)
 }
 
 pub async fn search(app: &Shared, call: ThreadsSearch) -> Reply<Vec<SearchHit>> {

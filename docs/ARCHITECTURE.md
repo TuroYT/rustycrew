@@ -233,6 +233,11 @@ its conversation, so the next prompt starts a new session with a bounded transcr
 that remain. Switching agent, and forking where the agent cannot, use the same transcript. A
 message marked `fresh` (`/clear`) also starts a new session, with nothing of what came before.
 
+A side conversation (`ThreadSide`, `engine/side.rs`) is a thread whose origin is `Side`. It starts in
+a copy of the session of its thread when the agent can fork and is idle, else with a transcript, also
+while a turn runs there. Nothing is written in the main thread. It shares the workspace without
+owning it, so it takes no checkpoints, and it is archived, moved and deleted with its thread.
+
 ### Git
 
 The `git` program and never libgit2, so that the user's configuration, hooks and credentials apply.

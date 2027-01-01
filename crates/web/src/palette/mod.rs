@@ -400,7 +400,7 @@ fn open_project(app: App, id: ProjectId) {
         let threads = threads.values().map(|thread| thread.get_untracked());
         threads
             .filter(|t| t.project_id == id && t.archived_at.is_none() && t.settled_at.is_none())
-            .filter(|t| t.snoozed_until.is_none())
+            .filter(|t| t.snoozed_until.is_none() && !t.is_side())
             .max_by_key(|t| t.last_activity_at)
             .map(|t| t.id)
     });

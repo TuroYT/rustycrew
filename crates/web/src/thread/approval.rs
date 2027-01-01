@@ -470,6 +470,7 @@ fn on_digits(chat: Chat, own: StoredValue<RequestId>, run: impl Fn(u8) + 'static
             && !held
             && !event.default_prevented()
             && focus().is_on_page()
+            && chat.app.commands.take(&event)
             && armed.get_value()
             && untrack(|| chat.can_act())
         {

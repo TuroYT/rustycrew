@@ -3,6 +3,7 @@
 
 use super::chat::Chat;
 use super::turn::quote;
+use crate::commands::Commands;
 use crate::ui::{Button, Icon, Kind, Size, on_selection_change};
 use leptos::prelude::*;
 use rustycrew_i18n::t;
@@ -318,15 +319,22 @@ pub fn copy_source(event: &web_sys::ClipboardEvent) {
 /// Where the button goes, from the corner of the window.
 type Place = (f64, f64);
 
-/// The end of what is selected in an answer.
-fn selected_answer() -> Option<Place> {
+/// The end of what is selected in an answer of this conversation.
+fn selected_answer(commands: Commands) -> Option<Place> {
     let range = range()?;
-    holder(&range)?.closest(".part-answer").ok()??;
+    let answer = holder(&range)?.closest(".part-answer").ok()??;
+    if !commands.hold(Some(&answer)) {
+        return None;
+    }
     let end = range.get_bounding_client_rect();
     Some((end.left() + end.width() / 2.0, end.top()))
 }
 
-/// Answers to the selected words.
+fn ask_beside(chat: Chat, text: &str) {
+    crate::panel::side::start_about(chat.app, &chat.id(), text);
+}
+
+/// Answers to the selected words, or asks about them beside the thread.
 #[component]
 pub fn ReplyToSelection() -> impl IntoView {
     let chat = Chat::expect();
@@ -334,7 +342,7 @@ pub fn ReplyToSelection() -> impl IntoView {
     let pressed = StoredValue::new(false);
     let look = move || {
         if pressed.try_get_value() == Some(false) {
-            let found = selected_answer();
+            let found = selected_answer(chat.app.commands);
             if place
                 .try_get_untracked()
                 .is_some_and(|known| known != found)
@@ -362,15 +370,21 @@ pub fn ReplyToSelection() -> impl IntoView {
             look();
         }
     });
-    let reply = move |_| {
+    let answer = move |to: fn(Chat, &str)| {
         if let Some(text) = range().as_ref().and_then(source) {
-            quote(chat, &text);
+            to(chat, &text);
         }
         if let Ok(Some(selection)) = window().get_selection() {
             let _ = selection.remove_all_ranges();
         }
         place.set(None);
     };
+    // The selection stays.
+    let hold = move |event: web_sys::PointerEvent| {
+        event.prevent_default();
+        event.stop_propagation();
+    };
+    let can_ask_beside = !chat.app.commands.is_beside();
     move || {
         place.get().filter(|_| chat.can_act()).map(|(left, top)| {
             view! {
@@ -378,15 +392,18 @@ pub fn ReplyToSelection() -> impl IntoView {
                 <div class="selection-reply" style=format!("left: {left}px; top: {top}px")>
                     <Button
                         kind=Kind::Floating size=Size::Xs icon=Icon::Reply
-                        // The selection stays.
-                        on:pointerdown=move |event| {
-                            event.prevent_default();
-                            event.stop_propagation();
-                        }
-                        on:click=reply
+                        on:pointerdown=hold on:click=move |_| answer(quote)
                     >
                         {t!("Reply", "Répondre")}
                     </Button>
+                    {can_ask_beside.then(|| view! {
+                        <Button
+                            kind=Kind::Floating size=Size::Xs icon=Icon::MessageCircle
+                            on:pointerdown=hold on:click=move |_| answer(ask_beside)
+                        >
+                            {t!("Ask on the side", "Demander à côté")}
+                        </Button>
+                    })}
                 </div>
             }
         })

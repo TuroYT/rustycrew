@@ -6,6 +6,13 @@ All notable changes to this project are written here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Side conversations. `/side` and a question, or `/btw`, asks about a thread in a tab beside it. The
+  agent knows what was said in the thread; the thread goes on with its work and nothing is added to it.
+  Selected words of an answer can be asked about the same way, and **Add to thread** puts an answer
+  from the side in your next message.
+
 ## [0.4.5] - 2027-01-01
 
 ### Security

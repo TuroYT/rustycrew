@@ -119,6 +119,8 @@ pub async fn list(ctx: &Ctx, args: &Args) -> ToolResult {
     let threads = app.store.threads(archived).await.map_err(internal)?;
     let found: Vec<&Thread> = threads
         .iter()
+        // Between the user and one thread, and gone with it.
+        .filter(|thread| !thread.is_side())
         .filter(|thread| wanted_status.is_none_or(|status| thread.status == status))
         .filter(|thread| {
             project

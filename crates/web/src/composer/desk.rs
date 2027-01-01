@@ -7,7 +7,7 @@ use super::draft::{Draft, Pending, SendState};
 use super::field::Field;
 use super::files::{self, FileEntry, Progress};
 use super::gate::{self, Gate, State};
-use super::input::{self, AppCommand, Which};
+use super::input::{self, AppCommand, Ask, Which};
 use super::intake::Intake;
 use super::question::Quiz;
 use super::recall::Recall;
@@ -278,7 +278,12 @@ impl Desk {
         let typed = self.text.get_untracked();
         let alone =
             self.files.with_untracked(Vec::is_empty) && self.comments.with_untracked(Vec::is_empty);
-        if let Some(command) = alone.then(|| AppCommand::parse(&typed)).flatten() {
+        let command = AppCommand::parse(&typed);
+        if let Some(AppCommand::Side(ask)) = command.as_ref().filter(|_| !alone) {
+            self.ask_beside(ask.text.clone(), which, after);
+            return;
+        }
+        if let Some(command) = command.filter(|_| alone) {
             self.text.set(String::new());
             self.recall.update_value(Recall::reset);
             self.run(command);
@@ -308,6 +313,37 @@ impl Desk {
             self.intake.notes.set(Vec::new());
             self.way.on_submit.run((pending, after));
         }
+    }
+
+    /// A question asked beside the thread takes the files and the notes of the message along,
+    /// once they are there. Left to the usual way, all of it would go to the thread.
+    fn ask_beside(&self, text: String, which: Which, after: After) {
+        let progress = self.progress.get_untracked();
+        if progress.failed > 0 {
+            self.app.ui.toasts.error(t!(
+                "A file was not sent. Remove it or try it again first.",
+                "Un fichier n’a pas été envoyé. Retirez-le ou réessayez d’abord."
+            ));
+            return;
+        }
+        if progress.uploading > 0 {
+            self.held.set(Some((which, after)));
+            return;
+        }
+        let files = self.files.get_untracked();
+        let ask = Ask {
+            text,
+            attachments: files
+                .iter()
+                .filter_map(FileEntry::attachment)
+                .cloned()
+                .collect(),
+            comments: self.comments.get_untracked(),
+        };
+        self.draft.with_value(Draft::discard);
+        self.recall.update_value(Recall::reset);
+        self.intake.notes.set(Vec::new());
+        self.run(AppCommand::Side(ask));
     }
 
     pub fn run(&self, command: AppCommand) {

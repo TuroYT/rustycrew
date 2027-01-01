@@ -311,6 +311,7 @@ impl Actor {
         let mine = threads.into_iter().filter(|thread| {
             let waits = thread.auto_resume.as_ref();
             thread.parent() == Some(&self.id)
+                && !thread.is_side()
                 && (thread.is_at_work() || waits.is_some_and(|p| p.restart && p.at.is_some()))
         });
         Ok(mine.map(|thread| thread.title).collect())

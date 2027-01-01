@@ -293,7 +293,7 @@ fn follow_sent(chat: Chat, rows: RwSignal<Vec<std::sync::Arc<Row>>>) {
         {
             let waited =
                 queued.with_value(|(before, now)| before.contains(&text) || now.contains(&text));
-            if focus().composer_focus && !waited {
+            if focus().composer_focus && chat.app.commands.have_focus() && !waited {
                 // Once it is drawn, and before a frame can show it at its place.
                 queue_microtask(move || {
                     if !chat.scroller.to_sent(&key) {
@@ -310,6 +310,7 @@ fn follow_sent(chat: Chat, rows: RwSignal<Vec<std::sync::Arc<Row>>>) {
 
 /// Page Up and Page Down in the message field read the conversation.
 fn page_keys(chat: Chat) {
+    let commands = chat.app.commands;
     let listener = window_event_listener(leptos::ev::keydown, move |event| {
         let held = event.ctrl_key() || event.meta_key() || event.alt_key() || event.shift_key();
         let down = match event.key().as_str() {
@@ -317,7 +318,7 @@ fn page_keys(chat: Chat) {
             "PageUp" => false,
             _ => return,
         };
-        if !held && !event.default_prevented() && focus().composer_focus {
+        if !held && !event.default_prevented() && focus().composer_focus && commands.take(&event) {
             event.prevent_default();
             chat.scroller.page(down);
         }
@@ -458,12 +459,16 @@ fn Origin() -> impl IntoView {
 /// A thread where nothing was said.
 #[component]
 fn Empty() -> impl IntoView {
+    if Chat::expect().app.commands.is_beside() {
+        return view! { <crate::panel::side::EmptySide/> }.into_any();
+    }
     view! {
         <div class="timeline-empty">
             <h2 class="cut-lg">{t!("No messages yet", "Aucun message pour l’instant")}</h2>
             <p>{t!("Send a message to start the conversation.", "Envoyez un message pour commencer la conversation.")}</p>
         </div>
     }
+    .into_any()
 }
 
 /// Goes back to the end, and says what waits there.

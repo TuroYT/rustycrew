@@ -9,6 +9,7 @@ mod moving;
 mod queue;
 mod restart;
 mod resume;
+mod side;
 mod stops;
 mod turns;
 mod workspaces;

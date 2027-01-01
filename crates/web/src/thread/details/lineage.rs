@@ -106,7 +106,8 @@ pub fn Lineage(id: StoredValue<ThreadId>) -> impl IntoView {
                     Some(match origin.kind {
                         OriginKind::Fork => Tie::Fork,
                         OriginKind::Delegate | OriginKind::Schedule => Tie::Child,
-                        OriginKind::Unknown => return None,
+                        // Those beside it have a list of their own.
+                        OriginKind::Side | OriginKind::Unknown => return None,
                     })
                 });
                 if let Some(tie) = tie {

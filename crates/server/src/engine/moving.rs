@@ -18,16 +18,21 @@ impl Engine {
             return invalid("Choose a project to move this thread to.");
         }
         let workspace = workspace::plan(&project, WorkspaceKind::Local, None).await?;
-        self.ask(app, id, move |actor| {
-            Box::pin(actor.move_to(project.id, workspace))
-        })
-        .await
+        self.refuse_if_side_works(app, id).await?;
+        let moved = self
+            .ask(app, id, move |actor| {
+                Box::pin(actor.move_to(project.id, workspace))
+            })
+            .await?;
+        self.move_sides(app, &moved).await;
+        Ok(moved)
     }
 
     /// Fails while the thread is at work.
     pub(crate) async fn may_move(&self, app: &Shared, id: &ThreadId) -> Reply<()> {
+        self.refuse_if_side_works(app, id).await?;
         self.ask(app, id, |actor| {
-            Box::pin(async { actor.refuse_if_working() })
+            Box::pin(async { actor.refuse_if_immovable() })
         })
         .await
     }
@@ -39,8 +44,11 @@ impl Engine {
         id: &ThreadId,
         project: ProjectId,
     ) -> Reply<Thread> {
-        self.ask(app, id, move |actor| Box::pin(actor.adopt(project)))
-            .await
+        let adopted = self
+            .ask(app, id, move |actor| Box::pin(actor.adopt(project)))
+            .await?;
+        self.move_sides(app, &adopted).await;
+        Ok(adopted)
     }
 }
 
@@ -53,12 +61,35 @@ impl Actor {
         Ok(())
     }
 
+    fn refuse_if_immovable(&self) -> Reply<()> {
+        if self.thread.is_side() {
+            return invalid("A side conversation stays with its main thread. Move that one.");
+        }
+        self.refuse_if_working()
+    }
+
+    /// Goes where the main thread of this side conversation went.
+    pub(super) async fn follow(&mut self, project: ProjectId, place: Workspace) -> Reply<Thread> {
+        self.refuse_if_deleting()?;
+        if self.thread.workspace.path == place.path {
+            self.thread.project_id = project;
+            self.thread.workspace = place;
+            self.save_alone().await?;
+            return Ok(self.thread.clone());
+        }
+        self.go_to(project, place).await
+    }
+
     async fn move_to(&mut self, project: ProjectId, workspace: Workspace) -> Reply<Thread> {
-        self.refuse_if_working()?;
+        self.refuse_if_immovable()?;
         let thread = &self.thread;
         if thread.project_id == project && thread.workspace.path == workspace.path {
             return conflict("This thread already works in this project.");
         }
+        self.go_to(project, workspace).await
+    }
+
+    async fn go_to(&mut self, project: ProjectId, workspace: Workspace) -> Reply<Thread> {
         // Agents keep their conversations by folder: the next turn tells them this one again.
         self.retire().await;
         let forgotten = self.app.store.session_set(&self.id, None).await;
@@ -71,7 +102,7 @@ impl Actor {
     }
 
     async fn adopt(&mut self, project: ProjectId) -> Reply<Thread> {
-        self.refuse_if_working()?;
+        self.refuse_if_immovable()?;
         self.thread.project_id = project;
         self.save_alone().await?;
         Ok(self.thread.clone())

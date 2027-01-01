@@ -59,6 +59,7 @@ fn sample(call: &str, thread: &Thread, project: &Project) -> Value {
         "ThreadReorder" => json!({ "id": t, "section": "pinned", "before": null }),
         "ThreadDelete" => json!({ "id": t, "delete_worktree": true }),
         "ThreadFork" => json!({ "id": t, "turn_id": "x" }),
+        "ThreadSide" => json!({ "id": t, "message": { "text": "hello" } }),
         "MessageSend" => json!({
             "thread_id": t, "client_key": "k", "message": { "text": "hello" }, "delivery": "queue",
         }),

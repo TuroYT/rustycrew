@@ -149,6 +149,10 @@ rpcs! {
     write ThreadDelete { id: ThreadId, delete_worktree: bool } -> ();
     /// New thread holding the conversation up to and including `turn_id`.
     write ThreadFork { id: ThreadId, turn_id: TurnId } -> Thread;
+    /// Opens a side conversation about the thread: it knows what was said there, works in the
+    /// same folder, and neither interrupts the thread nor adds to it. `message` is sent right
+    /// away.
+    write ThreadSide { id: ThreadId, message: Option<MessageInput> } -> Thread;
     read ThreadsArchived {} -> Vec<Thread>;
     /// Matches titles, branches and message text, archived threads excluded.
     read ThreadsSearch { query: String, limit: u32 } -> Vec<SearchHit>;

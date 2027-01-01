@@ -216,6 +216,7 @@ impl Intake {
 
     fn listen(&self) {
         let this = *self;
+        let commands = use_app().commands;
         let dropping = RwSignal::from(super::dropping());
         // Anything dropped on the page is taken, which also keeps the browser from leaving
         // the page to open a file and losing the draft.
@@ -239,11 +240,15 @@ impl Intake {
             if carries_files(&event) {
                 event.prevent_default();
                 dropping.set(false);
+                // Two conversations may be listening.
+                if !commands.take(&event) {
+                    return;
+                }
                 this.add(files_of(event.data_transfer().and_then(|t| t.files())));
             }
         });
         let pasted = window_event_listener(leptos::ev::paste, move |event| {
-            if !event.default_prevented() && takes_stray_paste(&event) {
+            if !event.default_prevented() && commands.take(&event) && takes_stray_paste(&event) {
                 let end = this.field.text.with_untracked(String::len);
                 this.field.selection.set(end..end);
                 this.field.focus();

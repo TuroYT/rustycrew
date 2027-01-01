@@ -91,6 +91,8 @@ pub enum OriginKind {
     /// Started by another thread's agent through the MCP server.
     Delegate,
     Schedule,
+    /// A side conversation: questions about the other thread, asked next to it.
+    Side,
     /// From a newer peer. Cannot be sent.
     #[serde(other, skip_serializing)]
     Unknown,
@@ -237,13 +239,25 @@ impl Thread {
         self.last_turn_outcome = Some(TurnOutcome::Interrupted);
     }
 
-    /// The thread whose agent started this one. Such threads are not listed by themselves.
+    /// The thread whose agent started this one, or that this one is beside. Such threads are
+    /// not listed by themselves.
     pub fn parent(&self) -> Option<&ThreadId> {
         let origin = self.origin.as_ref()?;
         origin
             .thread_id
             .as_ref()
-            .filter(|_| origin.kind == OriginKind::Delegate)
+            .filter(|_| matches!(origin.kind, OriginKind::Delegate | OriginKind::Side))
+    }
+
+    /// The thread that this side conversation is about. `None` for every other thread.
+    pub fn beside(&self) -> Option<&ThreadId> {
+        self.parent().filter(|_| self.is_side())
+    }
+
+    /// Whether this is a side conversation.
+    pub fn is_side(&self) -> bool {
+        let kind = self.origin.as_ref().map(|origin| origin.kind);
+        kind == Some(OriginKind::Side)
     }
 
     pub fn is_snoozed(&self) -> bool {
@@ -477,11 +491,12 @@ mod tests {
     }
 
     #[test]
-    fn only_delegated_threads_have_a_parent() {
+    fn only_delegated_threads_and_side_conversations_have_a_parent() {
         let mut thread = thread("t", 1);
-        assert_eq!(thread.parent(), None);
+        assert_eq!((thread.parent(), thread.beside()), (None, None));
         for (kind, parent) in [
             (OriginKind::Delegate, Some(ThreadId::new("a"))),
+            (OriginKind::Side, Some(ThreadId::new("a"))),
             (OriginKind::Fork, None),
         ] {
             thread.origin = Some(ThreadOrigin {
@@ -489,6 +504,9 @@ mod tests {
                 thread_id: Some("a".into()),
             });
             assert_eq!(thread.parent(), parent.as_ref());
+            let is_side = kind == OriginKind::Side;
+            assert_eq!(thread.is_side(), is_side);
+            assert_eq!(thread.beside(), parent.as_ref().filter(|_| is_side));
         }
     }
 

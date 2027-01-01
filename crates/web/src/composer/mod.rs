@@ -142,6 +142,13 @@ pub fn insert(app: App, text: &str) {
     app.commands.run("composer.focus");
 }
 
+/// Adds text to the message being written in a thread, and goes to it. The field that takes the
+/// focus is that of the conversation `app` belongs to.
+pub fn insert_in(app: App, thread_id: &ThreadId, text: &str) {
+    Draft::of_thread(thread_id.as_str()).insert_text(text);
+    app.commands.run("composer.focus");
+}
+
 /// The commands that change what the next turn uses, shared by both screens. Gives the
 /// command back when it is not one of them.
 pub(crate) fn tune(
@@ -330,6 +337,7 @@ fn answering(app: App, id: &ThreadId, requests: RwSignal<Vec<Request>>) -> Answe
 #[component]
 pub fn Composer(state: ThreadState) -> impl IntoView {
     let app = use_app();
+    let is_side = app.commands.is_beside();
     let id = state.id.clone();
     let draft = Draft::of_thread(id.as_str());
     let thread = Memo::new({
@@ -428,7 +436,20 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
                         thread.with_untracked(|t| t.as_ref().map(|t| t.project_id.clone()));
                     app.router.go(Route::New { project });
                 }
+                AppCommand::Fork if is_side => app.ui.toasts.info(t!(
+                    "A side conversation cannot be forked. Fork its thread instead.",
+                    "Une conversation à côté ne se bifurque pas. Bifurquez plutôt son fil."
+                )),
                 AppCommand::Fork => fork(app, &id, &turns),
+                AppCommand::Side(ask) if is_side => {
+                    // What was asked stays in the field, ready to be sent here.
+                    restore(app, &id, &ask.text, ask.attachments, ask.comments);
+                    app.ui.toasts.info(t!(
+                        "This already is a side conversation: ask here.",
+                        "C’est déjà une conversation à côté : demandez ici."
+                    ));
+                }
+                AppCommand::Side(ask) => crate::panel::side::start(app, &id, ask),
                 AppCommand::Clear if turns.with_untracked(Vec::is_empty) => {
                     app.ui.toasts.info(t!(
                         "This thread already starts afresh.",
@@ -448,7 +469,9 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
         )
     });
     let has_strip = Memo::new(move |_| {
-        app.prefs.with(|prefs| prefs.composer_context)
+        // A side conversation works where its thread does.
+        !is_side
+            && app.prefs.with(|prefs| prefs.composer_context)
             && thread.with(|thread| {
                 let project = thread
                     .as_ref()
@@ -457,8 +480,10 @@ pub fn Composer(state: ThreadState) -> impl IntoView {
             })
     });
     let read_only = Signal::derive(move || !app.shell.full_access());
-    dock::arrive();
-    arrive_focused(app);
+    if !is_side {
+        dock::arrive();
+        arrive_focused(app);
+    }
 
     view! {
         <Editor

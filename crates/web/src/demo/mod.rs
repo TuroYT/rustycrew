@@ -375,7 +375,11 @@ impl Demo {
             Call::ThreadRetitle(call) => self.retitle(&call.id),
             Call::ThreadMove(call) => self.move_thread(&call.id, &call.project_id),
             Call::ThreadFork(call) => self.fork(now, &call.id, &call.turn_id),
+            Call::ThreadSide(call) => self.side(now, &call.id, call.message),
             Call::ThreadDelete(call) => {
+                for side in self.sides(&call.id) {
+                    self.shell(ShellChange::ThreadRemoved { id: side });
+                }
                 self.shell(ShellChange::ThreadRemoved { id: call.id });
                 ok(())
             }

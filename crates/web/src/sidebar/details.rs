@@ -83,6 +83,7 @@ pub fn ThreadDetails(#[prop(into)] thread: Signal<Thread>) -> impl IntoView {
         Some(match origin.kind {
             OriginKind::Fork => tf!("Forked from {}", "Fork de {}", title?),
             OriginKind::Delegate => tf!("Handed off from {}", "Confié par {}", title?),
+            OriginKind::Side => tf!("Beside {}", "À côté de {}", title?),
             OriginKind::Schedule => t!(
                 "Started by a scheduled task",
                 "Lancé par une tâche planifiée"

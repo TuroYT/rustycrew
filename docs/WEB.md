@@ -63,7 +63,7 @@ cargo clippy -p rustycrew-web --features demo --target wasm32-unknown-unknown --
 | `layout/` | The frame: sidebar, header, right panel, drawer, F6 areas |
 | `ui/` | Buttons, fields, menus, dialogs, toasts, icons |
 | `thread/`, `composer/`, `new_thread/` | The conversation, the message field, the start screen |
-| `panel/` | The right panel: `diff/`, `files/`, `terminal/`, `git/`, `browser/` (`screen` the picture, `input` mouse and keys, `ask` what pages ask, `pick` elements for the message) |
+| `panel/` | The right panel: `diff/`, `files/`, `terminal/`, `git/`, `browser/` (`screen` the picture, `input` mouse and keys, `ask` what pages ask, `pick` elements for the message), `side` a conversation beside the thread |
 | `sidebar/`, `palette/`, `fuzzy.rs` | The list of threads, the command palette, ranking |
 | `sessions/` | The dialog that lists past sessions of the agents and imports them: `pick` (what is listed and ticked), `bring` (importing), `rows`. `offer` is the line of the sidebar about the past sessions of projects nobody was asked about yet: the answer is `Prefs::sessions_offered` |
 | `t3_import/` | The import of the setup of T3 Code: `pick` (what is compared, proposed and ticked), `rows` (the preview), `row` (Settings > General), `offer` (the welcome and the empty sidebar, once) |
@@ -91,6 +91,12 @@ Each area is reached through a few functions, so that none has to know the insid
 | `panel::browser::open_link(app, url)` | Opens a link where the person wants it: an address of the machine in the panel, any other in the browser around the page. Links with an `href` need nothing: `follow_links` takes them |
 | `app.git.of(&target)` | The push, pull, clone or pull request that runs for a thread, if any |
 | `app.ui.show(Overlay::…)` | Opens the palette, a search in files or a git dialog |
+
+A side conversation (`panel/side.rs`) shows a second timeline and message field on the same page. It
+gives them an `App` whose commands are `app.commands.beside()`: what they register with `on` runs only
+while the focus is in the side conversation, and what they do not answer goes to the page. A component
+of a conversation that listens to the whole window asks `app.commands.take(&event)` first, or both
+conversations act.
 
 A git action belongs to its thread and not to the card that started it (`panel/git/work.rs`): it goes
 on when the card closes. Views that depend on the files of a workspace follow
