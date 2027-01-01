@@ -20,6 +20,7 @@ fn setup(folder: &std::path::Path, mode: PermissionMode) -> Setup {
         resume: None,
         fork: false,
         mcp: None,
+        tools: Tooling::default(),
         wanted: Wanted::default(),
         mode,
     }
@@ -1433,6 +1434,46 @@ mod opening {
         let sent = rig.sent();
         assert_eq!(sent.len(), 2);
         assert!(sent.iter().all(|frame| frame["error"]["code"] == -32601));
+    }
+
+    #[test]
+    fn servers_of_the_settings_come_along_and_those_out_of_reach_are_named() {
+        let tools = Tooling {
+            servers: vec![
+                ServerSpec {
+                    name: "docs".into(),
+                    how: Reach::Program {
+                        command: "/opt/docs".into(),
+                        args: vec!["--x".into()],
+                        env: [("KEY".to_owned(), "tok".to_owned())].into(),
+                    },
+                },
+                ServerSpec {
+                    name: "web".into(),
+                    how: Reach::Http {
+                        url: "https://example.com".into(),
+                        headers: Default::default(),
+                    },
+                },
+            ],
+            ..Tooling::default()
+        };
+        for (http, count) in [(true, 2), (false, 1)] {
+            let mut rig = Rig::new(|setup| setup.tools = tools.clone());
+            rig.machine.connect();
+            let id = rig.request("initialize")["id"].clone();
+            let can = json!({ "mcpCapabilities": { "http": http } });
+            rig.reply(
+                &id,
+                json!({ "protocolVersion": 1, "agentCapabilities": can }),
+            );
+            let servers = rig.request("session/new")["params"]["mcpServers"].clone();
+            assert_eq!(servers.as_array().unwrap().len(), count);
+            assert_eq!(servers[0]["command"], "/opt/docs");
+            let told = format!("{:?}", rig.machine.take());
+            assert_eq!(told.contains("It starts without web"), !http, "{told}");
+            assert!(!told.contains("tok"));
+        }
     }
 
     #[test]

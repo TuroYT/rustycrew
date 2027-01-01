@@ -5,13 +5,13 @@ use super::{
     actor::{Actor, Done, JobKind},
     transcript,
 };
-use crate::{api::trust, mcp::Offer, util::internal};
+use crate::{api::trust, mcp::Offer, tooling, util::internal};
 use futures_util::{
     FutureExt,
     future::{BoxFuture, Shared},
 };
 use rustycrew_agents::{
-    AgentCommand, AgentError, ClaudeExtras, Launch, McpEndpoint, Session, SessionSpec,
+    AgentCommand, AgentError, ClaudeExtras, Launch, McpEndpoint, Session, SessionSpec, Tooling,
     capabilities, history::Source, models::Native,
 };
 use rustycrew_proto::*;
@@ -31,6 +31,7 @@ pub(super) struct Live {
     pub session: Session,
     launch: Launch,
     extras: ClaudeExtras,
+    tools: Tooling,
     cwd: PathBuf,
     /// The tools of this server that it knows.
     offer: Offer,
@@ -62,6 +63,7 @@ pub(super) struct ForkPoint {
 struct Start {
     launch: Launch,
     extras: ClaudeExtras,
+    tools: Tooling,
     cwd: PathBuf,
     mcp: Option<McpEndpoint>,
     offer: Offer,
@@ -84,6 +86,7 @@ impl Live {
         Ok(Self {
             launch: spec.launch.clone(),
             extras: spec.extras,
+            tools: spec.tools.clone(),
             cwd: spec.cwd.clone(),
             offer,
             resumed: spec.resume.is_some(),
@@ -107,6 +110,7 @@ impl Live {
             && self.cwd == start.cwd
             && self.offer == start.offer
             && self.extras == start.extras
+            && self.tools == start.tools
     }
 
     /// Applies settings that differ from the current ones. False when the agent is gone.
@@ -194,6 +198,7 @@ impl Actor {
             fork: fork.unwrap_or(false),
             mcp: start.mcp,
             extras: start.extras,
+            tools: start.tools,
         };
         let closing = self.closing.clone();
         self.run_job(JobKind::Launch, async move {
@@ -233,10 +238,13 @@ impl Actor {
             offer = Offer::default();
         }
         let extras = extras(launch.driver, settings.agents.get(agent));
+        let cwd = PathBuf::from(&self.thread.workspace.path);
+        let tools = tooling::of(&settings, agent, &launch, &cwd).await?;
         Ok(Some(Start {
             launch,
             extras,
-            cwd: PathBuf::from(&self.thread.workspace.path),
+            tools,
+            cwd,
             offer,
             mcp: (offer != Offer::default()).then(|| McpEndpoint {
                 url: format!("{url}/mcp"),

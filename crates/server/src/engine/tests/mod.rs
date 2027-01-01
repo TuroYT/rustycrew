@@ -10,6 +10,7 @@ mod queue;
 mod restart;
 mod resume;
 mod stops;
+mod tooling;
 mod turns;
 mod workspaces;
 

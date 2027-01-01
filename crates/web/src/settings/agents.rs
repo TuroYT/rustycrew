@@ -1,12 +1,11 @@
 //! Settings: agents.
 
+use super::add_agent::AddAgent;
 use super::controls::{Block, Dynamic, SwitchRow, TextRow, Words, locked};
-use super::save::{Note, Status, use_saver};
+use super::save::{Status, use_saver};
+use super::setup::Setup;
 use crate::app::{App, use_app};
-use crate::ui::{
-    AgentLogo, Button, Choice, Dialog, Glyph, Icon, IconButton, Kind, Question, Size, TextField,
-    copy,
-};
+use crate::ui::{AgentLogo, Button, Choice, Glyph, Icon, IconButton, Kind, Question, Size, copy};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustycrew_i18n::{common, t, tf};
@@ -27,7 +26,7 @@ fn is_custom(id: &AgentId, settings: &Settings) -> bool {
 }
 
 /// Lines of a text area, without line ends and without empty lines.
-fn lines(text: &str) -> Vec<String> {
+pub(super) fn lines(text: &str) -> Vec<String> {
     text.lines()
         .map(|line| line.trim_end_matches('\r'))
         .filter(|line| !line.trim().is_empty())
@@ -57,7 +56,7 @@ fn valid_variable(name: &str) -> bool {
 /// `NAME=value` lines. A value shown as [`HIDDEN`] stands for the stored one and is only
 /// accepted for a name that has one: the server matches by name, so a renamed variable
 /// would lose its secret and keep a placeholder.
-fn parse_env(
+pub(super) fn parse_env(
     text: &str,
     stored: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, String> {
@@ -97,15 +96,17 @@ fn parse_env(
     Ok(env)
 }
 
-fn env_text(env: &BTreeMap<String, String>) -> String {
-    env.iter()
-        .map(|(name, value)| format!("{name}={value}"))
+/// One pair per line, with `mark` between the name and the value.
+pub(super) fn pairs_text(pairs: &BTreeMap<String, String>, mark: &str) -> String {
+    pairs
+        .iter()
+        .map(|(name, value)| format!("{name}{mark}{value}"))
         .collect::<Vec<_>>()
         .join("\n")
 }
 
 /// The command to run in the first backquoted piece of a hint.
-fn command_in(hint: &str) -> Option<String> {
+pub(super) fn command_in(hint: &str) -> Option<String> {
     let start = hint.find('`')? + 1;
     let length = hint[start..].find('`')?;
     let command = hint[start..start + length].trim();
@@ -113,7 +114,7 @@ fn command_in(hint: &str) -> Option<String> {
 }
 
 /// A custom agent's id: lowercase, starts with a letter.
-fn check_new_id(id: &str, taken: impl Fn(&str) -> bool) -> Result<AgentId, String> {
+pub(super) fn check_new_id(id: &str, taken: impl Fn(&str) -> bool) -> Result<AgentId, String> {
     let id = id.trim();
     let mut chars = id.chars();
     let shaped = chars.next().is_some_and(|c| c.is_ascii_lowercase())
@@ -165,7 +166,7 @@ fn state_label(status: &AgentStatus) -> &'static str {
 }
 
 /// What to tell the user, and what to do about it.
-fn advice(status: &AgentStatus) -> Option<&str> {
+pub(super) fn advice(status: &AgentStatus) -> Option<&str> {
     match status {
         AgentStatus::Missing { hint } | AgentStatus::SignedOut { hint } => Some(hint),
         AgentStatus::Error { message } => Some(message),
@@ -313,7 +314,10 @@ pub fn Agents() -> impl IntoView {
         </Show>
         </section>
         <Show when=move || adding.get()>
-            <AddAgent on_close=move || adding.set(false)/>
+            <AddAgent
+                on_added=move |id| picked.set(Some(id))
+                on_close=move || adding.set(false)
+            />
         </Show>
     }
 }
@@ -412,7 +416,7 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
             let id = id.clone();
             app.ui.ask(
                 Question::new(
-                    format!("Remove {}?", name()),
+                    tf!("Remove {}?", "Supprimer {} ?", name()),
                     t!("Its settings are deleted. Threads that used it keep their history but cannot send new messages until you pick another agent.", "Ses réglages sont supprimés. Les fils qui l’utilisaient gardent leur historique, mais ne peuvent plus envoyer de message tant que vous n’avez pas choisi un autre agent."),
                 ),
                 vec![Choice::danger(t!("Remove provider", "Supprimer le fournisseur"), move || {
@@ -432,7 +436,7 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
             move |s: &Settings| {
                 s.agents
                     .get(&id)
-                    .map(|a| env_text(&a.env))
+                    .map(|a| pairs_text(&a.env, "="))
                     .unwrap_or_default()
             }
         },
@@ -468,10 +472,7 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
                     view! { <span class="agent-state"><i class=format!("dot dot-{}", dot(&info.status))></i>{label}</span> }
                 })}
             </header>
-            {move || info.get().and_then(|info| advice(&info.status).map(str::to_owned)).map(|text| {
-                let command = command_in(&text);
-                view! { <AgentAdvice text command/> }
-            })}
+            <Setup info/>
             <Block title={t!("Setup", "Configuration")}>
                 <TextRow
                     words=words(t!("Display name", "Nom affiché"), t!("Empty keeps the built-in name.", "Vide, le nom d’origine est conservé."))
@@ -538,7 +539,7 @@ fn AgentDetail(id: AgentId) -> impl IntoView {
 
 /// The problem with an agent and, when the hint carries one, the command that fixes it.
 #[component]
-fn AgentAdvice(text: String, command: Option<String>) -> impl IntoView {
+pub(super) fn AgentAdvice(text: String, command: Option<String>) -> impl IntoView {
     let app = use_app();
     let terminal = command.clone().and_then(|command| {
         let project = app
@@ -572,92 +573,6 @@ fn open(app: App, project: &rustycrew_proto::ProjectId, command: &str) {
     app.open_terminal(project, Some(command.to_owned()));
 }
 
-#[component]
-fn AddAgent(#[prop(into)] on_close: Callback<()>) -> impl IntoView {
-    let app = use_app();
-    let saver = use_saver();
-    let id = RwSignal::new(String::new());
-    let name = RwSignal::new(String::new());
-    let command = RwSignal::new(String::new());
-    let args = RwSignal::new(String::new());
-    let status = RwSignal::new(Status::Idle);
-    let problem = RwSignal::new(None::<String>);
-    let add = move || {
-        problem.set(None);
-        let taken = |wanted: &str| {
-            app.shell
-                .agents
-                .with_untracked(|a| a.iter().any(|a| a.id.as_str() == wanted))
-        };
-        let id = match check_new_id(&id.get_untracked(), taken) {
-            Ok(id) => id,
-            Err(text) => return problem.set(Some(text)),
-        };
-        let command = command.get_untracked().trim().to_owned();
-        if command.is_empty() {
-            return problem.set(Some(
-                t!(
-                    "Enter the command that starts the agent.",
-                    "Saisissez la commande qui lance l’agent."
-                )
-                .into(),
-            ));
-        }
-        let name = name.get_untracked().trim().to_owned();
-        let args = lines(&args.get_untracked());
-        saver.save(
-            status,
-            move |settings| {
-                if settings.agents.contains_key(&id) {
-                    return Err(tf!(
-                        "An agent called {id} already exists.",
-                        "Un agent nommé {id} existe déjà."
-                    ));
-                }
-                settings.agents.insert(
-                    id,
-                    AgentSettings {
-                        name,
-                        driver: Some(Driver::Acp),
-                        command,
-                        args,
-                        ..AgentSettings::default()
-                    },
-                );
-                Ok(())
-            },
-            move || on_close.run(()),
-        );
-    };
-    let footer = move || {
-        view! {
-            <Note status/>
-            <Button on:click=move |_| on_close.run(())>{common::CANCEL.get()}</Button>
-            <Button kind=Kind::Primary busy=Signal::derive(move || status.get() == Status::Saving) on:click=move |_| add()>
-                {t!("Add provider", "Ajouter un fournisseur")}
-            </Button>
-        }
-        .into_any()
-    };
-    view! {
-        <Dialog title={t!("Add provider", "Ajouter un fournisseur")} on_close=move |()| on_close.run(()) footer=Box::new(footer)>
-            <p>{t!("Any program that speaks the Agent Client Protocol over standard input and output can be added.", "Tout programme qui parle l’Agent Client Protocol sur l’entrée et la sortie standard peut être ajouté.")}</p>
-            <TextField
-                label={t!("Id", "Identifiant")} value=id mono=true placeholder={t!("my-agent", "mon-agent")} autofocus=true
-                hint={t!("Lowercase letters, digits, - and _. It cannot be changed later.", "Minuscules, chiffres, - et _. Il ne pourra plus être changé.")}
-            />
-            <TextField label={common::NAME.get()} value=name placeholder={t!("My agent", "Mon agent")} hint={t!("Shown in lists. Empty uses the id.", "Affiché dans les listes. Vide, l’identifiant est utilisé.")}/>
-            <TextField label={common::COMMAND.get()} value=command mono=true placeholder={t!("my-agent", "mon-agent")}/>
-            <div class="field">
-                <label for="add-agent-args">{t!("Arguments", "Arguments")}</label>
-                <textarea id="add-agent-args" class="input mono" rows="3" bind:value=args spellcheck="false"></textarea>
-                <p class="note">{t!("One per line, for example --acp.", "Un par ligne, par exemple --acp.")}</p>
-            </div>
-            {move || problem.get().map(|text| view! { <p class="form-error" role="alert">{text}</p> })}
-        </Dialog>
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -686,7 +601,7 @@ mod tests {
     #[test]
     fn environment_lines_round_trip() {
         let env = stored(&[("A", "1"), ("B", HIDDEN)]);
-        assert_eq!(parse_env(&env_text(&env), &env), Ok(env.clone()));
+        assert_eq!(parse_env(&pairs_text(&env, "="), &env), Ok(env.clone()));
         assert_eq!(parse_env("", &env), Ok(BTreeMap::new()));
         assert_eq!(parse_env("\n\n", &env), Ok(BTreeMap::new()));
     }

@@ -21,6 +21,7 @@ pub use tools::output_file;
 pub(crate) use crate::text::one_line;
 use crate::{
     process::{Output, Process},
+    tooling::ServersFile,
     *,
 };
 use extras::Browser;
@@ -57,20 +58,24 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
         spec.mode,
         spec.plan,
     );
-    let process = launch(&spec, &config, spec.resume.as_deref(), spec.fork)?;
+    let (process, servers_file) = launch(&spec, &config, spec.resume.as_deref(), spec.fork)?;
     let mut machine = Machine::new(&spec.cwd, config, spec.resume.is_some());
     if has_settings(&spec.launch.args) {
         machine.ask_settings_at_start();
     }
     machine.expect_browser(Browser::expected(spec.extras, &spec.launch.args).await);
-    for obstacle in extras::obstacles(spec.extras, &spec.launch.args) {
+    for obstacle in extras::obstacles(spec.extras, &spec.tools, &spec.launch.args) {
         machine.warn(obstacle);
+    }
+    for warning in &spec.tools.warnings {
+        machine.warn(warning.clone());
     }
     let (commands, inbox) = mpsc::channel(256);
     let (outlet, events) = mpsc::channel(1024);
     let driver = Driver {
         spec,
         process,
+        servers_file,
         machine,
         inbox,
         outlet,
@@ -83,6 +88,8 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
 struct Driver {
     spec: SessionSpec,
     process: Process,
+    /// Until Claude Code has read it.
+    servers_file: Option<ServersFile>,
     machine: Machine,
     inbox: mpsc::Receiver<AgentCommand>,
     outlet: mpsc::Sender<AgentEvent>,
@@ -106,6 +113,7 @@ impl Driver {
             End::Requested => None,
             End::Failed(error) => Some(error),
         };
+        self.servers_file = None;
         self.process.shutdown(EXIT_GRACE).await;
         self.machine.end(error);
         self.flush().await;
@@ -113,6 +121,9 @@ impl Driver {
 
     async fn drive(&mut self) -> End {
         loop {
+            if self.machine.is_initialized() {
+                self.servers_file = None;
+            }
             if !self.flush().await {
                 return End::Dropped;
             }
@@ -156,7 +167,7 @@ impl Driver {
     async fn restart(&mut self) -> Result<(), AgentError> {
         self.process.shutdown(EXIT_GRACE).await;
         let config = self.machine.config();
-        self.process = match self.machine.native_id() {
+        (self.process, self.servers_file) = match self.machine.native_id() {
             Some(id) => launch(&self.spec, config, Some(id), false),
             None => launch(
                 &self.spec,
@@ -192,7 +203,7 @@ fn launch(
     config: &Config,
     resume: Option<&str>,
     fork: bool,
-) -> Result<Process, AgentError> {
+) -> Result<(Process, Option<ServersFile>), AgentError> {
     let mut launch = spec.launch.clone();
     // Task lists are off by default outside Claude Code's own interface.
     launch
@@ -209,13 +220,51 @@ fn launch(
     let root = rustix::process::geteuid().is_root();
     #[cfg(windows)]
     name_git_bash(&mut launch);
-    let mut args = arguments(config, resume, fork, spec.mcp.as_ref(), root);
+    let mut args = arguments(config, resume, fork, root);
+    let (servers, servers_file) = servers(&spec.tools, spec.mcp.as_ref())?;
+    args.extend(servers);
+    if servers_file.is_some() {
+        launch.env.extend([ServersFile::variable()]);
+    }
     let mut settings = config.settings();
     extras::apply(spec.extras, &mut launch, &mut args, &mut settings);
+    extras::leave_out(&spec.tools, &mut launch, &mut settings);
     if !settings.is_empty() && !has_settings(&spec.launch.args) {
         args.extend(["--settings".to_owned(), Value::Object(settings).to_string()]);
     }
-    Process::spawn(&launch, &args, &spec.cwd)
+    Ok((Process::spawn(&launch, &args, &spec.cwd)?, servers_file))
+}
+
+/// The arguments that name the MCP servers. Those of the settings hold keys and go into a file.
+fn servers(
+    tools: &Tooling,
+    mcp: Option<&McpEndpoint>,
+) -> Result<(Vec<String>, Option<ServersFile>), AgentError> {
+    let mut servers = tools.claude_servers();
+    let in_file = !servers.is_empty();
+    if let Some(mcp) = mcp {
+        // Other users can read command lines: the token itself stays in the environment.
+        let own = json!({
+            "type": "http",
+            "url": mcp.url,
+            "headers": { "Authorization": format!("Bearer ${{{TOKEN_VAR}}}") },
+        });
+        servers.insert("rustycrew".to_owned(), own);
+    }
+    if servers.is_empty() {
+        return Ok((Vec::new(), None));
+    }
+    let config = json!({ "mcpServers": servers });
+    let option = |value: String| vec!["--mcp-config".to_owned(), value];
+    if !in_file {
+        return Ok((option(config.to_string()), None));
+    }
+    let file = ServersFile::write(&config).map_err(|error| {
+        AgentError::Protocol(format!(
+            "The file with the MCP servers could not be written: {error}"
+        ))
+    })?;
+    Ok((option(file.path.to_string_lossy().into_owned()), Some(file)))
 }
 
 /// Claude Code runs its commands in Git Bash, which it only looks for in the usual place.
@@ -236,13 +285,7 @@ fn has_settings(args: &[String]) -> bool {
         .any(|arg| arg == "--settings" || arg.starts_with("--settings="))
 }
 
-fn arguments(
-    config: &Config,
-    resume: Option<&str>,
-    fork: bool,
-    mcp: Option<&McpEndpoint>,
-    root: bool,
-) -> Vec<String> {
+fn arguments(config: &Config, resume: Option<&str>, fork: bool, root: bool) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         "--input-format",
@@ -270,15 +313,6 @@ fn arguments(
     if let Some(effort) = &config.effort {
         option("--effort", effort);
     }
-    if let Some(mcp) = mcp {
-        // Other users can read command lines: the token itself stays in the environment.
-        let config = json!({ "mcpServers": { "rustycrew": {
-            "type": "http",
-            "url": mcp.url,
-            "headers": { "Authorization": format!("Bearer ${{{TOKEN_VAR}}}") },
-        }}});
-        option("--mcp-config", &config.to_string());
-    }
     if let Some(id) = resume {
         option("--resume", id);
         if fork {
@@ -305,19 +339,49 @@ mod tests {
 
     #[test]
     fn arguments_follow_the_configuration() {
-        let mcp = McpEndpoint {
-            url: "http://127.0.0.1:1/mcp".into(),
-            bearer: "secret".into(),
-        };
         let supervised = config(PermissionMode::Supervised, false);
-        let args = arguments(&supervised, Some("id"), true, Some(&mcp), false);
-        let text = args.join(" ");
+        let text = arguments(&supervised, Some("id"), true, false).join(" ");
         assert!(text.contains("--permission-mode default --allow-dangerously"));
         assert!(text.contains("--effort low"));
         assert!(text.ends_with("--resume id --fork-session"));
-        assert!(text.contains("Bearer ${RUSTYCREW_MCP_TOKEN}"));
-        assert!(!text.contains("secret"), "tokens stay out of command lines");
         assert!(!text.contains("--model"), "default is not a model");
+    }
+
+    #[test]
+    fn servers_of_the_settings_go_into_a_file_beside_the_own_one() {
+        let mcp = McpEndpoint {
+            url: "http://127.0.0.1:1/mcp".into(),
+            bearer: "s3cret".into(),
+        };
+        let none = Tooling::default();
+        let (args, file) = servers(&none, None).unwrap();
+        assert!(args.is_empty() && file.is_none());
+
+        // Nothing to hide, so nothing is written.
+        let (args, file) = servers(&none, Some(&mcp)).unwrap();
+        assert!(file.is_none());
+        assert_eq!(args[0], "--mcp-config");
+        assert!(args[1].contains("Bearer ${RUSTYCREW_MCP_TOKEN}") && !args[1].contains("s3cret"));
+
+        let tools = Tooling {
+            servers: vec![ServerSpec {
+                name: "docs".into(),
+                how: Reach::Http {
+                    url: "https://x/?k=s3cret".into(),
+                    headers: Default::default(),
+                },
+            }],
+            ..Tooling::default()
+        };
+        for (mcp, count) in [(Some(&mcp), 2), (None, 1)] {
+            let (args, file) = servers(&tools, mcp).unwrap();
+            let file = file.unwrap();
+            assert_eq!(args, ["--mcp-config", file.path.to_str().unwrap()]);
+            let sent = std::fs::read_to_string(&file.path).unwrap();
+            let sent: Value = serde_json::from_str(&sent).unwrap();
+            assert_eq!(sent["mcpServers"].as_object().unwrap().len(), count);
+            assert_eq!(sent["mcpServers"]["docs"]["url"], "https://x/?k=s3cret");
+        }
     }
 
     #[test]
@@ -338,7 +402,7 @@ mod tests {
             (PermissionMode::FullAccess, false, true, true),
             (PermissionMode::Auto, true, false, true),
         ] {
-            let args = arguments(&config(mode, plan), None, true, None, root);
+            let args = arguments(&config(mode, plan), None, true, root);
             assert_eq!(args.contains(&flag), expected);
             assert_eq!(args.contains(&"plan".to_owned()), plan);
             assert!(!args.contains(&"--fork-session".to_owned()));

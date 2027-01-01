@@ -46,6 +46,7 @@ pub(super) struct Setup {
     /// With `resume`: the conversation should be branched, which this protocol cannot do.
     pub fork: bool,
     pub mcp: Option<McpEndpoint>,
+    pub tools: Tooling,
     pub wanted: Wanted,
     pub mode: PermissionMode,
 }
@@ -82,6 +83,7 @@ pub(super) struct Machine {
     resume: Option<String>,
     fork: bool,
     mcp: Option<McpEndpoint>,
+    tooling: Tooling,
     wanted: Wanted,
     mode: PermissionMode,
     /// Nothing may change until a person approved a plan, whatever the mode.
@@ -129,6 +131,7 @@ impl Machine {
             resume: setup.resume,
             fork: setup.fork,
             mcp: setup.mcp,
+            tooling: setup.tools,
             planning: setup.wanted.plan,
             wanted: setup.wanted,
             mode: setup.mode,
@@ -447,6 +450,16 @@ impl Machine {
                 ),
             );
         }
+        let left_out = self.tooling.acp_servers(http).1.join(", ");
+        if !left_out.is_empty() {
+            let name = self.name();
+            self.notice(
+                NoticeLevel::Warning,
+                format!(
+                    "{name} does not take MCP servers over HTTP. It starts without {left_out}."
+                ),
+            );
+        }
         match self.resume.clone() {
             Some(_) if self.fork => {
                 let name = self.name();
@@ -483,19 +496,20 @@ impl Machine {
         self.call(Call::Open(how), method, params);
     }
 
-    /// RustyCrew's own tools, when the agent can reach them. The token travels in the
-    /// message only: it is never logged.
+    /// The servers of the settings and RustyCrew's own tools, when the agent can reach them.
+    /// Tokens travel in the message only: they are never logged.
     fn mcp_servers(&self) -> Vec<Value> {
         let http = self.agent.as_ref().is_some_and(|agent| agent.http);
-        match &self.mcp {
-            Some(mcp) if http => vec![json!({
+        let (mut servers, _) = self.tooling.acp_servers(http);
+        if let Some(mcp) = self.mcp.as_ref().filter(|_| http) {
+            servers.push(json!({
                 "type": "http",
                 "name": MCP_NAME,
                 "url": mcp.url,
                 "headers": [{ "name": "Authorization", "value": format!("Bearer {}", mcp.bearer) }],
-            })],
-            _ => Vec::new(),
+            }));
         }
+        servers
     }
 
     fn opened(&mut self, how: Open, result: Result<Value, RpcError>) {

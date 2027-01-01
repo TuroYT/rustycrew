@@ -23,7 +23,61 @@ takes up to 20 seconds and sends nothing to a model.
 | Gemini CLI | `gemini --acp` | Agent Client Protocol |
 | One you add | the command you give | Agent Client Protocol |
 
+## Install, sign in and update
+
+The page of a provider has the buttons **Install**, **Sign in** and **Update**, when they make sense for
+its state. The command that each one runs is written under it. A button opens a terminal in RustyCrew
+where the command runs, so you see what it does and answer its questions. When it ends, RustyCrew
+checks the providers again.
+
+- **Install** downloads the official installer of Claude Code, Codex or OpenCode and runs it as the user
+  that runs the server. Gemini CLI, and OpenCode on Windows, come from npm, which must be there.
+- **Sign in** runs the sign-in of the agent. RustyCrew does not see your password. Gemini CLI has none: start
+  `gemini` in a terminal and choose there.
+- **Update** asks the agent to update itself. Gemini CLI is updated the way it was installed.
+
+From another device, the sign-in of Codex shows a code to type on its website, because its usual page
+opens only on the computer of the server. A device that may only watch has none of these buttons, and
+neither does a provider whose **Command** is a program of another name.
+
+## Several accounts
+
+To use two accounts of Claude Code or Codex, for example one for work and one of your own, open
+**Settings > Providers > Add provider**, choose the agent and give the account a name. RustyCrew suggests an
+id and a folder; you can change both. Then press **Sign in** on the page of the new provider.
+
+Each account has its own folder, with its sign-in, settings, skills and past sessions. RustyCrew passes it to the agent
+as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Two providers cannot share one. If you already have a second
+account in a folder, type that folder and it is used as it is. Removing the provider leaves the folder
+on the disk.
+
+## MCP servers and skills
+
+**Settings > MCP & skills** has two parts.
+
+**Servers for every agent** are [MCP servers](https://modelcontextprotocol.io) that RustyCrew passes to each agent when
+it starts. A server is a program on the computer of the server, or a web address. A change applies from the next
+message of each thread, which starts the agent again with the same conversation. Nothing is written
+to the files of your agents, so your terminal does not see these servers.
+
+- Put keys in **Variables** or **Headers**. Those values are never shown again. Arguments and addresses are,
+  to every device with full access.
+- If an agent already has a server of the same name in its own files, it uses its own.
+- Some agents of the Agent Client Protocol do not take web addresses. The thread then says which servers were left out.
+- A server that asks you to sign in on a web page cannot be used from here. Add it in the agent itself.
+
+**What an agent works with** lists the servers and the skills that an agent finds in its own files and in those of a
+project. For Claude Code and Codex, you can turn each one off. That holds in RustyCrew only: your
+terminal keeps it. Servers that plugins or an account on claude.ai bring are not in the list. For the other agents,
+only the servers of RustyCrew can be turned off, and the skills can only be read.
+
+If the arguments of a Claude Code provider name a settings file (`--settings file.json`), what you turn off stays on,
+because Claude Code takes one only. The thread says so. It also says when RustyCrew could not read a file of Codex
+and may have missed a server that you turned off.
+
 ## Claude Code
+
+Use the buttons above, or do it by hand:
 
 1. Install it as [its documentation](https://code.claude.com/docs/en/setup) says.
 2. Run `claude auth login` in a terminal on the computer of the server.
@@ -76,6 +130,8 @@ in the thread tells you if the browser was left out.
 
 ## Codex
 
+Use the buttons above, or do it by hand:
+
 1. Install the [Codex CLI](https://developers.openai.com/codex/cli).
 2. Run `codex login` in a terminal on the computer of the server.
 3. Press **Check again**.
@@ -88,7 +144,7 @@ its own permissions".
 
 Any program that speaks version 1 of the [Agent Client Protocol](https://agentclientprotocol.com)
 over standard input and output can work here. OpenCode and Gemini CLI are listed already. For
-another one, open **Settings > Providers > Add provider** and fill in:
+another one, open **Settings > Providers > Add provider**, choose **Other** and fill in:
 
 - **Id**: a short name in lowercase letters. It cannot be changed later.
 - **Command**: the program, or its full path.

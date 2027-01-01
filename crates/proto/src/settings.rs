@@ -52,6 +52,8 @@ pub struct Settings {
     pub shell: String,
     /// Agents besides the built-in ones, and overrides of the built-in ones.
     pub agents: BTreeMap<AgentId, AgentSettings>,
+    /// MCP servers given to every agent, by name. Those of the agents' own files are not here.
+    pub mcp_servers: BTreeMap<String, McpServer>,
     /// The old form of the shortcuts: command name to shortcut, e.g. `palette.open` to
     /// `mod+k`, empty string unbinds. Clients receive it empty, with its content moved to
     /// `keybinding_rules`; a save that still carries one is moved there too.
@@ -104,6 +106,7 @@ impl Default for Settings {
             dictation: DictationSettings::default(),
             shell: String::new(),
             agents: BTreeMap::new(),
+            mcp_servers: BTreeMap::new(),
             keybindings: BTreeMap::new(),
             keybinding_rules: Vec::new(),
         }
@@ -148,6 +151,16 @@ impl Settings {
                 agent.args.iter_mut().for_each(|v| *v = HIDDEN.into());
             }
         }
+        for server in shown.mcp_servers.values_mut() {
+            let secrets = server.env.values_mut().chain(server.headers.values_mut());
+            secrets.for_each(|v| *v = HIDDEN.into());
+            if access == Access::ReadOnly {
+                server.args.iter_mut().for_each(|v| *v = HIDDEN.into());
+                if !server.url.is_empty() {
+                    server.url = HIDDEN.into();
+                }
+            }
+        }
         shown
     }
 
@@ -155,22 +168,33 @@ impl Settings {
     /// A hidden variable that is not stored is dropped.
     pub fn keep_hidden(mut self, stored: &Self) -> Self {
         for (id, agent) in &mut self.agents {
-            let known = stored.agents.get(id);
-            agent.env.retain(|name, value| {
-                if value != HIDDEN {
-                    return true;
-                }
-                match known.and_then(|a| a.env.get(name)) {
-                    Some(real) => {
-                        value.clone_from(real);
-                        true
-                    }
-                    None => false,
-                }
-            });
+            put_back(
+                &mut agent.env,
+                stored.agents.get(id).map(|known| &known.env),
+            );
+        }
+        for (name, server) in &mut self.mcp_servers {
+            let known = stored.mcp_servers.get(name);
+            put_back(&mut server.env, known.map(|known| &known.env));
+            put_back(&mut server.headers, known.map(|known| &known.headers));
         }
         self
     }
+}
+
+fn put_back(values: &mut BTreeMap<String, String>, known: Option<&BTreeMap<String, String>>) {
+    values.retain(|name, value| {
+        if value != HIDDEN {
+            return true;
+        }
+        match known.and_then(|known| known.get(name)) {
+            Some(real) => {
+                value.clone_from(real);
+                true
+            }
+            None => false,
+        }
+    });
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -206,6 +230,10 @@ pub struct AgentSettings {
     /// Have Claude Code write scripts that make several tool calls. Only for
     /// [`Driver::Claude`].
     pub code_mode: bool,
+    /// MCP servers that the agent starts without, by name.
+    pub mcp_off: Vec<String>,
+    /// Skills that it starts without, by [`crate::ToolSkill::key`].
+    pub skills_off: Vec<String>,
 }
 
 impl Default for AgentSettings {
@@ -220,6 +248,8 @@ impl Default for AgentSettings {
             extra_models: Vec::new(),
             chrome: false,
             code_mode: false,
+            mcp_off: Vec::new(),
+            skills_off: Vec::new(),
         }
     }
 }
@@ -334,6 +364,32 @@ mod tests {
             );
             assert_eq!(json.contains("--key=abc"), access == Access::Full);
         }
+    }
+
+    #[test]
+    fn secrets_of_mcp_servers_stay_on_the_server() {
+        let server = McpServer {
+            args: vec!["--key=abc".into()],
+            env: [("TOKEN".to_owned(), "s3cret".to_owned())].into(),
+            url: "https://example.com/?key=abc".into(),
+            headers: [("X-Key".to_owned(), "s3cret".to_owned())].into(),
+            ..McpServer::default()
+        };
+        let mut stored = Settings::default();
+        stored.mcp_servers.insert("docs".into(), server);
+        for access in [Access::Full, Access::ReadOnly] {
+            let shown = serde_json::to_string(&stored.for_client(access)).unwrap();
+            assert!(shown.contains("TOKEN") && !shown.contains("s3cret"));
+            assert_eq!(shown.contains("abc"), access == Access::Full);
+        }
+        let mut sent = stored.for_client(Access::Full);
+        assert_eq!(sent.clone().keep_hidden(&stored), stored);
+        // Another name has no stored value to take over.
+        let moved = sent.mcp_servers.remove("docs").unwrap();
+        sent.mcp_servers.insert("other".into(), moved);
+        let saved = sent.keep_hidden(&stored);
+        let other = &saved.mcp_servers["other"];
+        assert!(other.env.is_empty() && other.headers.is_empty());
     }
 
     #[test]

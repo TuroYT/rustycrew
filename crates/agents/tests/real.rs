@@ -122,6 +122,7 @@ async fn opencode_answers_with_a_free_model_and_reopens_its_conversation() {
         fork: false,
         mcp: None,
         extras: ClaudeExtras::default(),
+        tools: Default::default(),
     };
     let mut client = Client::start(spec(None)).await;
     client.patience = std::time::Duration::from_secs(120);
@@ -192,6 +193,7 @@ async fn claude_code_starts_with_its_browser_and_runs_a_script() {
             chrome: true,
             code_mode: true,
         },
+        tools: Default::default(),
     };
     let mut client = Client::start(spec).await;
     client.patience = std::time::Duration::from_secs(120);

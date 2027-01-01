@@ -170,8 +170,8 @@ fn preview(plan: &ImportPlan) -> String {
         }
     }
     let notes = plan.notes.iter().cloned();
-    let left_out = (!plan.left_out.is_empty())
-        .then(|| format!("Not in RustyCrew: {}.", plan.left_out.join(", ")));
+    let left_out =
+        (!plan.left_out.is_empty()).then(|| format!("Not imported: {}.", plan.left_out.join(", ")));
     let sessions = "Conversations are not part of this: the app lists those of Claude Code and Codex under past sessions.";
     text.push('\n');
     for note in notes.chain(left_out).chain([sessions.to_owned()]) {

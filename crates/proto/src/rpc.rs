@@ -305,6 +305,8 @@ rpcs! {
     write EditorOpen { folder: FolderRef, editor: String, path: Option<String>, line: Option<u32> } -> ();
     /// Skills the agent offers in this project, and the user's own.
     private SkillsList { project_id: ProjectId, agent: Option<AgentId> } -> Vec<Skill>;
+    /// The MCP servers and skills that an agent starts with, in a project or in any.
+    private AgentToolsGet { agent: AgentId, project_id: Option<ProjectId> } -> AgentTools;
     /// Repositories on the machine that are not projects yet. Reads, never changes.
     private ProjectsScan {} -> Vec<RepoCandidate>;
     /// Conversations that agents keep on the machine and that were not started here.
@@ -377,6 +379,17 @@ rpcs! {
     /// Changes only what the patch names.
     write SettingsSave { changes: SettingsPatch } -> Settings;
     write AgentsRefresh {} -> Vec<AgentInfo>;
+    /// What the server can do to install, sign in or update an agent. Changes nothing.
+    private AgentSetupGet { agent: AgentId } -> AgentSetup;
+    /// Does it in a terminal of the project, where the person follows it. The server chooses the
+    /// command; one that runs already is returned. The agents are checked again once it ends.
+    write AgentSetupRun {
+        agent: AgentId,
+        action: SetupAction,
+        project_id: ProjectId,
+        cols: u16,
+        rows: u16,
+    } -> TerminalInfo;
     /// Looks for the data of T3 Code on this machine.
     private ImportFind {} -> ImportSource;
     /// What T3 Code was set up with, next to what is set here. Changes nothing. Without a

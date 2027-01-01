@@ -364,6 +364,15 @@ Access to RustyCrew is access to the machine. The version for users is in the
   RustyCrew did not make, `trust::check_borrowed` asks again whether the project still names it. No tool of `mcp` adds a folder. Exempt are folders that the server made
   and worktrees that the repository of a project names itself. Every row of `projects` is trusted:
   add no other way to write one.
+- `AgentSetupRun` takes the id of an agent and an action. The command comes from a fixed table
+  (`server/api/agent_setup`) and runs as the program of a terminal, never typed into a shell. A sign-in
+  gets the folder of the account from the entry, not its other variables.
+- MCP servers of the settings (`server/tooling`, `agents/tooling`) are given for each session: to Claude Code
+  in a private file that is deleted once it has started, to the others through standard input. No value is on a
+  command line or in a variable, which every program of the agent would see. A server that is turned off is denied
+  to Claude Code by name, found or not. Codex refuses names it does not know, so the thread warns when a file of
+  Codex cannot be read. The agents' own files are read for the names of their servers and never written. `AgentToolsGet`
+  sends names and kinds only, and an error about such a file says the line, not the text.
 - File calls resolve symlinks and refuse to leave the workspace.
 - Uploads are served with `nosniff`, a strict policy, and as `attachment` unless they are images.
 - Calls that show file text or search the machine (`FilesGrep`, `GitFileLines`, `SkillsList`,
@@ -396,7 +405,7 @@ started without a prompt (`agents/probe`), and any id the user types.
 
 RustyCrew calls no address on the internet by itself. The server opens connections to the Connect
 server that the user linked (`server/connect/dial`) and to nothing else. Agents, `git` and `gh` are
-programs of their own. The Android app asks GitHub for a new version when the user presses the button.
+programs of their own, and so are the installers that a person starts from the page of a provider. The Android app asks GitHub for a new version when the user presses the button.
 
 Rate limit resets (`server/resets`) reach the internet only when a device with full access asks.
 For Claude Code, and only with `claude_resets` on, the server reads the sign-in file and calls

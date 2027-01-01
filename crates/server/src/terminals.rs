@@ -8,6 +8,7 @@ use crate::{
     util::{first_chars, internal, new_id, now},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+use rustycrew_platform::program::Program;
 use rustycrew_proto::{rpc::*, *};
 use rustycrew_term::{TermError, TermEvent, TermSpec, Terminal};
 use std::{
@@ -105,6 +106,58 @@ impl Terminals {
             .map_err(internal)?
             .map_err(explain)?;
 
+        Ok(self.add(app, info, base, terminal))
+    }
+
+    /// Runs one program in a terminal of the project, named `title`, and ends with it. While one
+    /// of this name runs, that one is returned.
+    pub(crate) async fn run(
+        &self,
+        app: &Shared,
+        project: ProjectId,
+        title: &str,
+        spec: TermSpec,
+        program: Program,
+    ) -> Result<(TerminalInfo, Option<Terminal>), RpcError> {
+        /// Two clicks must not start the same program twice.
+        static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _alone = STARTING.lock().await;
+        let same = |entry: &&Entry| entry.base == title && entry.info.exit_code.is_none();
+        if let Some(entry) = self.entries().values().find(same) {
+            return Ok((entry.info.clone(), None));
+        }
+        self.check_room()?;
+        folder(app, &project, None).await?;
+        let (cols, rows) = clamp(spec.cols, spec.rows);
+        let info = TerminalInfo {
+            id: TerminalId::new(new_id("term")),
+            project_id: project,
+            thread_id: None,
+            title: title.to_owned(),
+            busy: false,
+            cwd: spec.cwd.to_string_lossy().into_owned(),
+            cols,
+            rows,
+            exit_code: None,
+            created_at: now(),
+        };
+        let spec = TermSpec { cols, rows, ..spec };
+        let terminal = tokio::task::spawn_blocking(move || Terminal::run(spec, program))
+            .await
+            .map_err(internal)?
+            .map_err(explain)?;
+        let info = self.add(app, info, title.to_owned(), terminal.clone());
+        Ok((info, Some(terminal)))
+    }
+
+    /// Keeps a terminal that was just opened and follows it.
+    fn add(
+        &self,
+        app: &Shared,
+        info: TerminalInfo,
+        base: String,
+        terminal: Terminal,
+    ) -> TerminalInfo {
         let events = terminal.attach().events;
         {
             let mut entries = self.entries();
@@ -128,10 +181,9 @@ impl Terminals {
             tokio::spawn(watch_exit(app.clone(), info.id.clone(), events));
             tokio::spawn(watch_foreground(app.clone(), info.id.clone()));
         }
-        Ok(self
-            .entries()
+        self.entries()
             .get(&info.id)
-            .map_or(info, |entry| entry.info.clone()))
+            .map_or(info, |entry| entry.info.clone())
     }
 
     /// `Terminal 1`, `Terminal 2`, …: the lowest number the thread (or the project, for a

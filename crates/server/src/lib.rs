@@ -16,6 +16,7 @@ pub mod resets;
 pub mod scheduler;
 pub mod t3;
 pub mod terminals;
+mod tooling;
 mod util;
 
 pub use config::Config;

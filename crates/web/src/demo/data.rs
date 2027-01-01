@@ -529,6 +529,70 @@ pub fn editors() -> Vec<Editor> {
         .into()
 }
 
+/// What can be done for each agent of [`agents`], given its state.
+pub fn agent_setup(agent: &str) -> AgentSetup {
+    let step = |action, command: &str| AgentStep {
+        action,
+        command: command.into(),
+    };
+    let (folder, steps) = match agent {
+        "claude" => (
+            Some("/home/ada/.claude"),
+            vec![
+                step(SetupAction::SignIn, "claude auth login"),
+                step(SetupAction::Update, "claude update"),
+            ],
+        ),
+        "codex" => (
+            Some("/home/ada/.codex"),
+            vec![
+                step(SetupAction::SignIn, "codex login"),
+                step(SetupAction::Update, "codex update"),
+            ],
+        ),
+        "opencode" => (
+            None,
+            vec![step(
+                SetupAction::Install,
+                "curl -fsSL https://opencode.ai/install | bash",
+            )],
+        ),
+        _ => (None, Vec::new()),
+    };
+    AgentSetup {
+        folder: folder.map(str::to_owned),
+        steps,
+    }
+}
+
+pub fn agent_tools(agent: &str) -> AgentTools {
+    if agent != "claude" {
+        return AgentTools::default();
+    }
+    let server = |name: &str, origin, remote| ToolServer {
+        name: name.into(),
+        origin,
+        remote,
+        off: false,
+        can_switch: true,
+    };
+    let skills = skills().into_iter();
+    AgentTools {
+        servers: vec![
+            server("figma", ToolOrigin::Personal, true),
+            server("database", ToolOrigin::Project, false),
+        ],
+        skills: skills
+            .map(|skill| ToolSkill {
+                key: Some(skill.name.clone()),
+                off: false,
+                skill,
+            })
+            .collect(),
+        problems: Vec::new(),
+    }
+}
+
 pub fn skills() -> Vec<Skill> {
     let skill = |name: &str, description: &str, source| Skill {
         name: name.into(),

@@ -104,6 +104,13 @@ This list is made from the program.
 | Collapse files by default | Open the changes with every file folded. |
 | Open changes panels proactively | Open the changes or the pull request when a turn made some. |
 
+### MCP & skills
+
+| Setting | What it does |
+|---|---|
+| MCP servers | Programs and sites that give agents more tools. RustyCrew passes them to each agent when it starts, from the next message on, and leaves the agents’ own files alone. |
+| Provider and project | Shows the MCP servers and skills that this provider has there. One that you turn off is left out of the threads of RustyCrew, and stays on in your terminal. |
+
 ### Threads
 
 | Setting | What it does |

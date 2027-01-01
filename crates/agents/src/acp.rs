@@ -62,6 +62,7 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
         resume: spec.resume.clone(),
         fork: spec.fork,
         mcp: spec.mcp.clone(),
+        tools: spec.tools.clone(),
         wanted: Wanted::new(spec.model.clone(), spec.effort.clone(), spec.plan),
         mode: spec.mode,
     };

@@ -65,12 +65,17 @@ pub async fn start(spec: SessionSpec) -> Result<Session, AgentError> {
         resume: spec.resume.clone(),
         fork: spec.fork,
         mcp: spec.mcp.as_ref().map(|mcp| mcp.url.clone()),
+        tools: spec.tools.clone(),
     };
     let (commands, inbox) = mpsc::channel(256);
     let (outlet, events) = mpsc::channel(1024);
+    let mut machine = Machine::new(&spec.cwd, config, begin);
+    for warning in spec.tools.warnings {
+        machine.warn(warning);
+    }
     let driver = Driver {
         peer: Peer::new(process.outbox(), false),
-        machine: Machine::new(&spec.cwd, config, begin),
+        machine,
         calls: FuturesUnordered::new(),
         command: spec.launch.command,
         process,
