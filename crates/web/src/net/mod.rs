@@ -91,7 +91,29 @@ struct Inner {
     last_id: Cell<u64>,
     /// Who waits for the connection.
     arrivals: RefCell<Vec<oneshot::Sender<()>>>,
-    wake: mpsc::UnboundedSender<()>,
+    wake: RefCell<mpsc::UnboundedSender<()>>,
+}
+
+/// What a connection tells, and who listens to it.
+pub trait Listener: Copy + 'static {
+    fn net(self) -> Net;
+    /// The machine told everything: for the first time, after a reconnect or after a lag.
+    fn greet(self, hello: Hello);
+    fn receive(self, frame: ServerFrame);
+}
+
+impl Listener for App {
+    fn net(self) -> Net {
+        self.net
+    }
+
+    fn greet(self, hello: Hello) {
+        greet(self, hello);
+    }
+
+    fn receive(self, frame: ServerFrame) {
+        receive(self, frame);
+    }
 }
 
 /// `Copy`, like everything reachable from [`App`].
@@ -169,7 +191,7 @@ impl Net {
                 pending: RefCell::default(),
                 last_id: Cell::new(0),
                 arrivals: RefCell::default(),
-                wake,
+                wake: RefCell::new(wake),
             })),
         };
         (net, woken)
@@ -267,7 +289,7 @@ impl Net {
         }
     }
 
-    fn settle(&self, id: u64, outcome: Outcome) {
+    pub fn settle(&self, id: u64, outcome: Outcome) {
         // Taken out before it runs, since it may send another call.
         let waiter = self.inner().pending.borrow_mut().remove(&id);
         if let Some(waiter) = waiter {
@@ -278,8 +300,18 @@ impl Net {
         }
     }
 
+    /// Calls can be sent from now on, as far as this access goes.
+    pub fn greeted(&self, access: Access) {
+        self.access.set_value(access);
+        self.status.set(Connection::Live);
+        put(&self.problem, None);
+        for arrival in self.inner().arrivals.take() {
+            let _ = arrival.send(());
+        }
+    }
+
     /// Closes the connection and fails every call still waiting.
-    fn hang_up(&self, next: Connection) {
+    pub fn hang_up(&self, next: Connection) {
         let inner = self.inner();
         if let Transport::Open(outbox) = inner.transport.take() {
             outbox.close();
@@ -293,7 +325,14 @@ impl Net {
 
     /// Tries again now: a button, the network coming back, the page becoming visible.
     pub fn wake(&self) {
-        let _ = self.inner().wake.unbounded_send(());
+        let _ = self.inner().wake.borrow().unbounded_send(());
+    }
+
+    /// For a connection that starts again after it was stopped: what [`Net::wake`] wakes now.
+    pub fn listen(&self) -> mpsc::UnboundedReceiver<()> {
+        let (wake, woken) = mpsc::unbounded();
+        self.inner().wake.replace(wake);
+        woken
     }
 
     /// Pairs this browser, then connects.
@@ -344,11 +383,12 @@ enum End {
     },
 }
 
-async fn stay_connected(app: App, mut woken: mpsc::UnboundedReceiver<()>) {
-    let net = app.net;
+/// Connects again each time the connection ends, for as long as this is awaited.
+pub async fn stay_connected(listener: impl Listener, mut woken: mpsc::UnboundedReceiver<()>) {
+    let net = listener.net();
     let mut attempt = 0;
     loop {
-        match connect(app, &mut woken).await {
+        match connect(listener, &mut woken).await {
             End::Incompatible(old) => {
                 net.hang_up(Connection::Incompatible(old));
                 woken.next().await;
@@ -398,8 +438,8 @@ async fn pause(net: Net, woken: &mut mpsc::UnboundedReceiver<()>, wait_ms: u32) 
     net.status.set(Connection::Retrying);
 }
 
-async fn connect(app: App, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
-    let net = app.net;
+async fn connect(listener: impl Listener, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
+    let net = listener.net();
     let Channel { outbox, mut frames } = match net.link().connect().await {
         Ok(channel) => channel,
         Err(Refusal::Unpaired) => return End::Unpaired,
@@ -418,8 +458,8 @@ async fn connect(app: App, woken: &mut mpsc::UnboundedReceiver<()>) -> End {
         return End::Incompatible(old);
     }
     net.inner().transport.replace(Transport::Open(outbox));
-    greet(app, *hello);
-    pump(app, &mut frames, woken).await
+    listener.greet(*hello);
+    pump(listener, &mut frames, woken).await
 }
 
 /// Applies a `Hello`, the first one or one after a lag, and subscribes again to what is
@@ -436,14 +476,10 @@ pub fn greet(app: App, hello: Hello) {
     if is_outdated && from_machine {
         app.ui.toasts.updated(&hello.server_version);
     }
-    app.net.access.set_value(hello.access);
+    let access = hello.access;
     app.shell.hello(hello);
     app.git.clear();
-    app.net.status.set(Connection::Live);
-    put(&app.net.problem, None);
-    for arrival in app.net.inner().arrivals.take() {
-        let _ = arrival.send(());
-    }
+    app.net.greeted(access);
     app.open.resume();
     app.terminals.resume();
     app.pages.resume();
@@ -451,10 +487,11 @@ pub fn greet(app: App, hello: Hello) {
 
 /// Reads frames until the connection ends, probing it when it is silent.
 async fn pump(
-    app: App,
+    listener: impl Listener,
     frames: &mut LocalBoxStream<'static, ServerFrame>,
     woken: &mut mpsc::UnboundedReceiver<()>,
 ) -> End {
+    let net = listener.net();
     let started = now();
     let lost = || End::Lost {
         lived: now() - started,
@@ -466,19 +503,19 @@ async fn pump(
         let interruption = select(TimeoutFuture::new(wait), woken.next());
         match select(frames.next(), interruption).await {
             // `log_out` hangs up from outside this loop.
-            Either::Left((None, _)) if app.net.is_unpaired() => return End::Unpaired,
+            Either::Left((None, _)) if net.is_unpaired() => return End::Unpaired,
             Either::Left((None, _)) => return lost(),
             Either::Left((Some(frame), _)) => {
                 probing = false;
                 due = now() + QUIET_MS;
-                receive(app, frame);
+                listener.receive(frame);
             }
             Either::Right((Either::Left(_), _)) if probing => return lost(),
             // Silence, or the page came back after a sleep: is anyone there?
             Either::Right(_) => {
                 probing = true;
                 due = now() + PROBE_MS;
-                app.net.call_then(Ping {}, |_| {});
+                net.call_then(Ping {}, |_| {});
             }
         }
     }

@@ -20,6 +20,7 @@ use leptos::prelude::*;
 use link::Peer;
 use rustycrew_connect_api::Machine;
 use rustycrew_i18n::{common, t};
+use rustycrew_proto::ThreadId;
 use std::cell::Cell;
 
 /// The machine that this page shows.
@@ -69,6 +70,20 @@ fn base_of(id: &str) -> String {
     format!("/m/{}", router::encode(id))
 }
 
+/// Where a thread of a machine opens.
+pub fn thread_path(id: &str, thread: &ThreadId) -> String {
+    format!("{}t/{}", path_of(id), router::encode(thread.as_str()))
+}
+
+/// What is kept in this browser for a machine goes by its key, which stays the same when the
+/// machine is removed and added again.
+pub fn scope_of(machine: &Machine) -> String {
+    match machine.key.is_empty() {
+        true => machine.id.clone(),
+        false => machine.key.clone(),
+    }
+}
+
 /// The id of the machine in a path such as `/m/mac_1/t/thr_1`.
 fn id_of(path: &str) -> Option<String> {
     let id = path.strip_prefix("/m/")?.split('/').next()?;
@@ -81,7 +96,8 @@ pub fn asked_for() -> Option<String> {
 }
 
 impl Remote {
-    fn new(id: String, list: Follow) -> Self {
+    /// The machine `id`, on screen or beside it.
+    pub fn new(id: String, list: Follow) -> Self {
         let wanted = id.clone();
         Self {
             id: StoredValue::new(id),
@@ -100,6 +116,20 @@ impl Remote {
 
     pub fn link(self) -> Peer {
         Peer::new(self)
+    }
+
+    pub fn id(&self) -> String {
+        self.id.get_value()
+    }
+
+    /// Where this browser keeps what belongs to the machine, once the list has it.
+    pub fn scope(&self) -> Option<String> {
+        self.machine_untracked().map(|machine| scope_of(&machine))
+    }
+
+    /// The machines of the account.
+    pub fn list(&self) -> Follow {
+        self.list
     }
 
     /// As the list calls it. Tracked.
@@ -241,9 +271,8 @@ pub fn Open(id: String) -> impl IntoView {
 fn enter(remote: Remote) {
     let id = remote.id.get_value();
     router::use_base(base_of(&id));
-    // The key stays the same when the machine is removed and added again.
-    let key = remote.machine_untracked().map(|machine| machine.key);
-    storage::use_scope(&key.filter(|key| !key.is_empty()).unwrap_or(id));
+    let scope = remote.machine_untracked().map(|machine| scope_of(&machine));
+    storage::use_scope(&scope.unwrap_or(id));
     REMOTE.set(Some(remote));
 }
 
@@ -262,6 +291,7 @@ mod tests {
         assert_eq!(id_of("/m/mac_1").as_deref(), Some("mac_1"));
         assert_eq!(id_of("/m/mac_1/t/thr_1").as_deref(), Some("mac_1"));
         assert_eq!(id_of(&path_of("a/b é")).as_deref(), Some("a/b é"));
+        assert_eq!(thread_path("mac_1", &"a/b".into()), "/m/mac_1/t/a%2Fb");
         for other in ["", "/", "/m", "/m/", "/m//t/a", "/machines/mac_1"] {
             assert_eq!(id_of(other), None, "{other}");
         }

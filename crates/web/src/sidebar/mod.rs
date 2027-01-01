@@ -84,6 +84,10 @@ pub fn Sidebar() -> impl IntoView {
             "Nouveau fil{new}\nDans le projet actuel : Maj+clic{here}"
         )
     };
+    let fleet = crate::fleet::get();
+    let others = Memo::new(move |_| fleet.is_some_and(|fleet| fleet.has_others()));
+    let wants_all = app.prefs.memo(|prefs| prefs.all_machines);
+    let all = Memo::new(move |_| others.get() && wants_all.get());
     view! {
         <div class="sidebar">
             <header class="sidebar-top">
@@ -100,7 +104,8 @@ pub fn Sidebar() -> impl IntoView {
             </header>
             <div class="sidebar-tools">
                 <SearchField search/>
-                <filter::FilterButton/>
+                // The projects are those of this machine.
+                <Show when=move || !all.get()><filter::FilterButton/></Show>
                 <Show when=move || app.shell.full_access()>
                     <button
                         type="button" class=format!("{} button-icon", button_classes(Kind::Ghost, Size::Sm))
@@ -117,10 +122,13 @@ pub fn Sidebar() -> impl IntoView {
                     </button>
                 </Show>
             </div>
-            <filter::ScopeChip/>
+            <Show when=move || !all.get()><filter::ScopeChip/></Show>
             <RecentSearches search/>
+            {move || fleet.filter(|_| others.get()).map(|fleet| view! { <crate::fleet::Scope fleet/> })}
             {move || if search.on.get() {
                 view! { <Results search/> }.into_any()
+            } else if let Some(fleet) = fleet.filter(|_| all.get()) {
+                view! { <crate::fleet::All fleet/> }.into_any()
             } else {
                 view! { <list::List/> }.into_any()
             }}

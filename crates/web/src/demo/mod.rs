@@ -3,6 +3,7 @@
 
 mod crew;
 mod data;
+mod fleet;
 mod import;
 mod members;
 mod pages;
@@ -12,6 +13,8 @@ mod story;
 mod talk;
 mod threads;
 mod views;
+
+pub use fleet::fleet;
 
 use crate::app::App;
 use crate::clock::now;
@@ -89,7 +92,7 @@ pub fn start(app: App) {
     });
 }
 
-/// States to ask for in the address: `&fresh=1`, `&readonly=1`, `&edited=1` for a file that
+/// States to ask for in the address: `&machines=1` for other machines beside this one, `&fresh=1`, `&readonly=1`, `&edited=1` for a file that
 /// somebody else changes while it is being edited, `&no-t3=1` without T3 Code on the machine
 /// and `&t3-away=1` for a browser on another one.
 fn asks_for(state: &str) -> bool {

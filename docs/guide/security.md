@@ -157,6 +157,9 @@ stores, on its own pages. From then on:
   the page, and then do on your machine what that browser may do. **Browsers through Connect** in the
   same settings limits browsers to watching, or blocks them.
 
+- A browser that lists [all your machines](pairing.md#all-your-machines-in-one-list) remembers the titles, projects and branches of
+  their latest threads, for when one is off. They stay in that browser until you sign out.
+
 [The design of Connect](https://github.com/TuroYT/rustycrew/blob/main/docs/CONNECT.md) has the whole list.
 
 ## What is stored

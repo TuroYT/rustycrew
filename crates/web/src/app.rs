@@ -311,6 +311,7 @@ fn Main() -> impl IntoView {
     crate::thread_actions::commands(app);
     crate::panel::browser::follow(app);
     crate::panel::side::follow(app);
+    crate::fleet::follow(app);
     follow_title(app);
     mark_read(app);
     crate::notify::follow(app);
