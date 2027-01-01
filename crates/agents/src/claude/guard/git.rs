@@ -109,7 +109,10 @@ pub(super) fn only_reads(words: &[Word]) -> bool {
         "cat-file" => CAT_FILE.allow(words),
         "shortlog" => SHORTLOG.allow(words),
         // With a name, it makes one.
-        "branch" => BRANCH.allow(words) && words.iter().all(Word::is_option),
+        "branch" => {
+            let is_option = |word: &Word| word.is_option() && word.text != "--";
+            BRANCH.allow(words) && words.iter().all(is_option)
+        }
         "tag" => match words {
             [] => true,
             [list, names @ ..] => {
@@ -208,6 +211,14 @@ mod tests {
             "git config user.name x",
             "git config --get a b",
             "git config --unset a",
+            "git grep -e -- -Ox",
+            "git grep -ne -- -Ox",
+            "git grep --and -- --open-files-in-pager=x",
+            "git log -S -- --output=a",
+            "git log --grep -- --output=a",
+            "git log -- --output=a",
+            "git diff -S -- --ext-diff",
+            "git branch -- -a",
             "git s*",
             "git alias-of-mine",
         ] {

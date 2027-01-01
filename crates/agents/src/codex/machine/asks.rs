@@ -71,7 +71,8 @@ impl Machine {
 
     /// The row the request is about, when it was shown.
     pub(super) fn row_of(&self, params: &Value) -> Option<String> {
-        Self::row_key(params).filter(|key| self.rows.contains_key(key) || self.has_child_row(key))
+        Self::row_key(params)
+            .filter(|key| self.rows.contains_key(key) || self.child_call(key).is_some())
     }
 
     pub(super) fn command_approval(&mut self, id: Value, params: &Value) {
@@ -123,10 +124,11 @@ impl Machine {
         }
         let session = can_allow_session(params) && !grants.is_empty() && !self.is_planning();
         let item_key = self.row_of(params);
-        let changes = match item_key.as_ref().and_then(|key| self.rows.get(key)) {
-            Some(Row::Tool(call)) => call.changes.clone(),
-            _ => Vec::new(),
-        };
+        let changes = item_key.as_ref().and_then(|key| match self.rows.get(key) {
+            Some(Row::Tool(call)) => Some(call.changes.clone()),
+            _ => Some(self.child_call(key)?.changes.clone()),
+        });
+        let changes = changes.unwrap_or_default();
         // The wider right is always named, first: the words of Codex must not hide it.
         let grant = params["grantRoot"].as_str().map(|root| {
             format!(
@@ -159,8 +161,18 @@ impl Machine {
         if params["mode"] != "form" || meta["codex_approval_kind"] != "mcp_tool_call" || !plain {
             return self.reply(id, Ok(json!({ "action": "decline", "content": null })));
         }
-        let server = params["serverName"].as_str().unwrap_or("mcp");
-        let tool = meta["tool_name"].as_str().unwrap_or("tool");
+        let named = |name: &'_ Value| {
+            let name = name.as_str().filter(|name| !name.trim().is_empty());
+            name.map(str::to_owned)
+        };
+        let (server, tool) = (named(&params["serverName"]), named(&meta["tool_name"]));
+        // Without both names, nothing tells this tool from another one.
+        let grants: Vec<String> = match (&server, &tool) {
+            (Some(server), Some(tool)) => vec![format!("tool:{}", json!([server, tool]))],
+            _ => Vec::new(),
+        };
+        let server = server.as_deref().unwrap_or("mcp");
+        let tool = tool.as_deref().unwrap_or("tool");
         let name = meta["tool_title"]
             .as_str()
             .filter(|title| !title.trim().is_empty());
@@ -169,11 +181,10 @@ impl Machine {
             Value::Array(modes) => modes.iter().any(|mode| mode == "session"),
             _ => false,
         };
-        let grants = vec![format!("tool:{}", json!([server, tool]))];
         if self.is_granted(&grants) {
             return self.reply(id, Ok(json!({ "action": "accept", "content": null })));
         }
-        let persist = persist && !self.is_planning();
+        let persist = persist && !grants.is_empty() && !self.is_planning();
         let body = RequestBody::Approval {
             tool: format!("mcp__{server}__{tool}"),
             kind: ToolKind::Mcp,
@@ -191,7 +202,12 @@ impl Machine {
     pub(super) fn permissions_approval(&mut self, id: Value, params: &Value) {
         let wanted = &params["permissions"];
         // Relative places in it are taken from the folder.
-        let grants = vec![format!("rights:{}", json!([params["cwd"], wanted]))];
+        let is_told = params["cwd"].as_str().is_some_and(|cwd| !cwd.is_empty())
+            && wanted.as_object().is_some_and(|wanted| !wanted.is_empty());
+        let grants = match is_told {
+            true => vec![format!("rights:{}", json!([params["cwd"], wanted]))],
+            false => Vec::new(),
+        };
         if self.is_granted(&grants) {
             return self.reply(id, Ok(json!({ "permissions": wanted, "scope": "turn" })));
         }
@@ -202,7 +218,7 @@ impl Machine {
             reason: reason(params),
             input: params["permissions"].clone(),
             changes: Vec::new(),
-            can_allow_session: !self.is_planning(),
+            can_allow_session: !grants.is_empty() && !self.is_planning(),
             can_allow_project: false,
         };
         let kind = AskKind::Permissions(params["permissions"].clone());

@@ -149,6 +149,7 @@ impl Machine {
             "item/started" | "item/completed" => {
                 self.child_did(agent, params, method == "item/completed");
             }
+            "item/fileChange/patchUpdated" => self.child_patch_updated(agent, params),
             "turn/started" => self.child_goes_on(agent),
             "turn/completed" => {
                 let turn = &params["turn"];
@@ -256,10 +257,26 @@ impl Machine {
         self.child_item(&parent, row, body);
     }
 
-    /// The row of a call that another agent makes.
-    pub(super) fn has_child_row(&self, key: &str) -> bool {
-        self.children
-            .values()
-            .any(|child| child.open.contains_key(key))
+    fn child_patch_updated(&mut self, agent: &str, params: &Value) {
+        let Some(row) = Self::row_key(params) else {
+            return;
+        };
+        self.note_patch(&row, params);
+        let changes = patch::changes(&params["changes"], &self.root);
+        let Some(child) = self.children.get_mut(agent) else {
+            return;
+        };
+        let Some(call) = child.open.get_mut(&row) else {
+            return;
+        };
+        call.title = patch::title(&changes);
+        call.changes = changes;
+        let (parent, body) = (child.key.clone(), ItemBody::Tool(call.clone()));
+        self.child_item(&parent, row, body);
+    }
+
+    /// A call that another agent makes, by its row.
+    pub(super) fn child_call(&self, key: &str) -> Option<&ToolCall> {
+        self.children.values().find_map(|child| child.open.get(key))
     }
 }

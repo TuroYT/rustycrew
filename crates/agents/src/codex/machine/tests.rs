@@ -467,6 +467,113 @@ fn what_was_allowed_for_the_conversation_stops_at_a_plan() {
 }
 
 #[test]
+fn the_patch_of_another_agent_can_change_before_the_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut machine = running_in(dir.path(), PermissionMode::AcceptEdits, false);
+    let started = json!({ "type": "subAgentActivity", "id": "s", "kind": "started",
+        "agentThreadId": "c", "agentPath": "helper" });
+    notify(
+        &mut machine,
+        "item/started",
+        json!({ "threadId": "t", "turnId": "1", "item": started }),
+    );
+    let inside = json!([update("a.rs", Value::Null)]);
+    let yes = Some(json!("accept"));
+    assert_eq!(patched(&mut machine, "c", inside.clone(), Value::Null), yes);
+    let change = |machine: &mut Machine, changes: &Value| {
+        let params = json!({ "threadId": "c", "turnId": "1", "itemId": "i", "changes": changes });
+        notify(machine, "item/fileChange/patchUpdated", params)
+    };
+    let events = change(&mut machine, &json!([update("/etc/hosts", Value::Null)]));
+    let is_shown = |event: &AgentEvent| {
+        matches!(event, AgentEvent::Item { parent: Some(_), body: ItemBody::Tool(call), .. }
+            if call.changes[0].path == "/etc/hosts")
+    };
+    assert!(events.iter().any(is_shown), "{events:?}");
+    machine.incoming(Incoming::Request {
+        id: json!(7),
+        method: "item/fileChange/requestApproval".to_owned(),
+        params: json!({ "threadId": "c", "turnId": "1", "itemId": "i" }),
+    });
+    let asked = machine.take().events;
+    let is_told = |event: &AgentEvent| {
+        matches!(event, AgentEvent::Request { body: RequestBody::Approval { changes, .. }, .. }
+            if changes[0].path == "/etc/hosts")
+    };
+    assert!(asked.iter().any(is_told), "{asked:?}");
+    machine.asks.clear();
+    change(&mut machine, &json!([]));
+    assert_eq!(asked_about_patch(&mut machine, "c", Value::Null), None);
+    change(&mut machine, &inside);
+    assert_eq!(asked_about_patch(&mut machine, "c", Value::Null), yes);
+}
+
+/// Asks, allows it for the conversation, asks again. Whether the first question offered that, and
+/// whether the second one was needed.
+fn allowed_then_asked(method: &str, params: &Value) -> (bool, bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut machine = running_in(dir.path(), PermissionMode::Supervised, false);
+    let ask = |machine: &mut Machine| {
+        machine.incoming(Incoming::Request {
+            id: json!(7),
+            method: method.to_owned(),
+            params: params.clone(),
+        });
+        let events = machine.take().events;
+        events.into_iter().find_map(|event| match event {
+            AgentEvent::Request {
+                body:
+                    RequestBody::Approval {
+                        can_allow_session, ..
+                    },
+                ..
+            } => Some(can_allow_session),
+            _ => None,
+        })
+    };
+    let offered = ask(&mut machine).expect("a first question");
+    machine.command(AgentCommand::Respond {
+        request_id: "7".to_owned(),
+        answer: RequestAnswer::Allow {
+            scope: AllowScope::Session,
+        },
+    });
+    machine.take();
+    (offered, ask(&mut machine).is_some())
+}
+
+#[test]
+fn a_tool_without_its_names_is_never_allowed_for_the_conversation() {
+    let ask = |server: Value, tool: Value| {
+        let params = json!({ "threadId": "t", "turnId": "1", "mode": "form", "serverName": server,
+            "message": "May it?", "requestedSchema": { "type": "object", "properties": {} },
+            "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_name": tool,
+                "persist": ["session"] } });
+        allowed_then_asked("mcpServer/elicitation/request", &params)
+    };
+    assert_eq!(ask(json!("s"), json!("t")), (true, false));
+    for odd in [Value::Null, json!(""), json!(" "), json!(1)] {
+        assert_eq!(ask(odd.clone(), json!("t")), (false, true), "{odd}");
+        assert_eq!(ask(json!("s"), odd.clone()), (false, true), "{odd}");
+        assert_eq!(ask(odd.clone(), odd.clone()), (false, true), "{odd}");
+    }
+}
+
+#[test]
+fn rights_that_are_not_told_are_never_allowed_for_the_conversation() {
+    let ask = |cwd: Value, wanted: Value| {
+        let params = json!({ "threadId": "t", "turnId": "1", "itemId": "i", "cwd": cwd,
+            "permissions": wanted });
+        allowed_then_asked("item/permissions/requestApproval", &params)
+    };
+    let wanted = json!({ "network": { "enabled": true } });
+    assert_eq!(ask(json!("/w"), wanted.clone()), (true, false));
+    assert_eq!(ask(Value::Null, wanted), (false, true));
+    assert_eq!(ask(json!("/w"), Value::Null), (false, true));
+    assert_eq!(ask(json!("/w"), json!({})), (false, true));
+}
+
+#[test]
 fn codex_is_told_to_leave_its_plan_mode() {
     let dir = tempfile::tempdir().unwrap();
     let mut machine = running_in(dir.path(), PermissionMode::FullAccess, true);

@@ -8,11 +8,41 @@ use super::git;
 
 const MAX_COMMAND: usize = 8 * 1024;
 
-/// Programs that have no option to write a file or to run another program.
-const READERS: [&str; 24] = [
-    "ls", "cat", "head", "tail", "wc", "cut", "tr", "nl", "stat", "du", "df", "cmp", "diff", "pwd",
-    "echo", "true", "false", "which", "basename", "dirname", "realpath", "readlink", "jq", "grep",
+/// Programs that take their words as they are.
+const SPEAKERS: [&str; 4] = ["pwd", "echo", "true", "false"];
+/// Programs whose options only change what they print.
+const READERS: [&str; 18] = [
+    "ls", "cat", "head", "tail", "wc", "cut", "tr", "nl", "stat", "du", "df", "cmp", "diff",
+    "which", "basename", "dirname", "realpath", "readlink",
 ];
+/// Long options of the readers. An alias can put another program behind a usual name, such as
+/// `bat` for `cat`, whose `--pager` runs a command.
+const READER_LONG: &str = "help version color colour all almost-all human-readable lines bytes \
+    chars words max-depth summarize brief recursive unified quiet silent delimiter fields \
+    characters complement output-delimiter format terse number side-by-side ignore-all-space \
+    ignore-space-change ignore-case exclude sort time group-directories-first directory \
+    relative-to canonicalize zero total apparent-size reverse size inode show-all show-ends \
+    show-tabs squeeze-blank only-delimited delete squeeze-repeats";
+
+/// The shell of Claude Code can have `ugrep` behind `grep`, which runs commands with `--filter`
+/// and writes a file with `--save-config`.
+const GREP: Options = Options {
+    flags: "niIlLcwxEFGPvhHoqsrRab0123456789",
+    valued: "efmABC",
+    long: "include exclude exclude-dir line-number ignore-case files-with-matches \
+           files-without-match count word-regexp line-regexp extended-regexp fixed-strings \
+           perl-regexp basic-regexp invert-match only-matching no-filename with-filename \
+           recursive dereference-recursive color colour context after-context before-context \
+           max-count regexp quiet silent no-messages text byte-offset null",
+};
+/// Some versions of it change files in place.
+const JQ: Options = Options {
+    flags: "rcnsSjeaRMC",
+    valued: "",
+    long: "arg argjson args jsonargs slurpfile rawfile raw-output raw-input compact-output \
+           null-input join-output ascii-output exit-status slurp sort-keys tab indent \
+           color-output monochrome-output",
+};
 
 const SORT: Options = Options {
     flags: "bdfghiMnRrsuVcCmz",
@@ -62,15 +92,16 @@ pub(super) struct Options {
 
 impl Options {
     /// Whether every word that looks like an option is a known one, written out in full: many
-    /// programs take a shortened name too.
+    /// programs take a shortened name too. What follows `--` is looked at as well, since `--`
+    /// can be the value of the option before it.
     pub fn allow(&self, words: &[Word]) -> bool {
-        words
-            .iter()
-            .take_while(|word| word.text != "--")
-            .all(|word| self.allows(&word.text))
+        words.iter().all(|word| self.allows(&word.text))
     }
 
     fn allows(&self, word: &str) -> bool {
+        if word == "--" {
+            return true;
+        }
         if let Some(long) = word.strip_prefix("--") {
             let name = long.split_once('=').map_or(long, |(name, _)| name);
             return is_listed(self.long, name);
@@ -79,9 +110,11 @@ impl Options {
             return true;
         };
         // `-` is the standard input.
-        for letter in letters.chars() {
+        for (at, letter) in letters.char_indices() {
             if self.valued.contains(letter) {
-                return true;
+                // A program for which the number is optional reads on after the letter.
+                let value = &letters[at + letter.len_utf8()..];
+                return !"ABC".contains(letter) || value.bytes().all(|byte| byte.is_ascii_digit());
             }
             if !self.flags.contains(letter) {
                 return false;
@@ -123,7 +156,7 @@ pub(super) fn only_reads(command: &str, at_root: bool) -> bool {
         && calls.iter().all(|call| {
             let (program, words) = (call[0].text.as_str(), &call[1..]);
             // A file could be named like an option.
-            let hides = |word: &Word| word.glob && word.text.starts_with(['-', '*', '?', '[']);
+            let hides = |word: &Word| word.glob && word.text.starts_with(['-', '*', '?', '[', '^']);
             !call[0].glob
                 && !call.iter().any(hides)
                 && match program {
@@ -139,8 +172,10 @@ fn is_reader(program: &str, words: &[Word]) -> bool {
         "cd" => words.len() <= 1 && free(words),
         "sort" => SORT.allow(words) && free_after_end(words),
         // A second file is written to.
-        "uniq" => UNIQ.allow(words) && words.iter().all(Word::is_option),
+        "uniq" => UNIQ.allow(words) && free_after_end(words) && words.iter().all(Word::is_option),
         "rg" => RG.allow(words),
+        "grep" => GREP.allow(words),
+        "jq" => JQ.allow(words) && free_after_end(words),
         "tree" => TREE.allow(words) && free_after_end(words),
         // It compiles its lists with `-C`.
         "file" => FILE.allow(words) && free_after_end(words),
@@ -157,7 +192,16 @@ fn is_reader(program: &str, words: &[Word]) -> bool {
             _ => false,
         },
         "command" => matches!(words, [v, name] if v.text == "-v" && !name.is_option()),
-        name => READERS.contains(&name),
+        name if READERS.contains(&name) => words.iter().all(|word| {
+            let long = word.text.strip_prefix("--").filter(|long| !long.is_empty());
+            long.is_none_or(|long| {
+                is_listed(
+                    READER_LONG,
+                    long.split_once('=').map_or(long, |(name, _)| name),
+                )
+            })
+        }),
+        name => SPEAKERS.contains(&name),
     }
 }
 
@@ -249,9 +293,10 @@ fn split(command: &str) -> Option<Vec<Vec<Word>>> {
                 word.get_or_insert_default().text.push(plain);
             }
             '$' | '`' | '<' | '(' | ')' | '{' | '}' | '!' => return None,
-            // A comment.
-            '#' if word.is_none() => return None,
-            '*' | '?' | '[' => {
+            // A comment, or a pattern of zsh.
+            '#' => return None,
+            // `^` is one in zsh too: every file but the named ones.
+            '*' | '?' | '[' | '^' => {
                 let word = word.get_or_insert_default();
                 word.glob = true;
                 word.text.push(next);
@@ -325,6 +370,15 @@ mod tests {
             "jq '.a' b.json",
             "git status",
             "cat \"a b\"c",
+            "rg -n -- foo src",
+            "rg -e -- src",
+            "grep -rn -A3 --include='*.rs' foo .",
+            "grep -- foo a",
+            "echo --- a ---",
+            "echo '# a'",
+            "cat -- a",
+            "du -sh --max-depth=1 .",
+            "jq -r --arg a b '.[$a]' c.json",
         ] {
             assert!(reads(command), "{command}");
         }
@@ -447,6 +501,32 @@ mod tests {
             "sed -n 'p' b",
             "sed -n",
             "cd a b",
+            // `--` is the value of the option before it.
+            "rg -e -- --pre=x y",
+            "rg --regexp -- --pre=x y",
+            "rg -ne -- --pre x y",
+            "rg -g -- --pre=x y",
+            "rg -- --pre=x y",
+            "sort -t -- -o a b",
+            "sort -k -- --output=a b",
+            "tree -P -- -o a",
+            "uniq -- -c -d",
+            "uniq -f -- -c",
+            "grep -e -- --filter=x y",
+            "jq -- -i",
+            // Programs that an alias or Claude Code can put behind the name.
+            "grep --filter='*:x' a b",
+            "grep --save-config a",
+            "grep --pager=x a b",
+            "grep -rQ a b",
+            "grep -CQ a b",
+            "cat --pager=x a",
+            "cat -p --pager x a",
+            "jq -i . a",
+            "jq --in-place . a",
+            // Patterns of zsh.
+            "sort ^a",
+            "sort a#-o*",
         ] {
             assert!(!reads(command), "{command:?}");
         }
