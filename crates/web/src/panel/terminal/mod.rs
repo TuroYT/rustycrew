@@ -8,6 +8,7 @@ pub mod groups;
 mod keys;
 mod paint;
 mod palette;
+mod paths;
 mod selection;
 mod view;
 
