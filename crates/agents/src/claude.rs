@@ -8,6 +8,7 @@
 
 mod branches;
 mod extras;
+mod guard;
 pub(crate) mod history;
 mod machine;
 #[cfg(test)]
